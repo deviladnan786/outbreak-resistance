@@ -512,6 +512,7 @@ class OutbreakGame {
     p.isGrounded = true;
     // clear every combat/stunt flag so nothing from the death carries over
     p.isPunching = false; p.punchTimer = 0;
+    p._punchSeq = null; // v3.27: cancel any armed-E punch sequence
     p.boxingCombatTimer = 0;
     p.isHolstering = false; p.holsterTimer = 0;
     p.isKicking = false; p.kickTimer = 0;

@@ -167,6 +167,10 @@ class PlayerOperator {
     this.punchDuration = 0.28;
     this.punchCombo = 0;
     this.boxingCombatTimer = 0.0; // 5s timer for boxing guard after punch
+    // v3.27 PUNCH SEQUENCE: armed-E punch chains HOLSTER -> PUNCH -> DRAW
+    // so the gun reliably goes to the back, the punch swings, and the gun
+    // is drawn back into the hand. null = no sequence running.
+    this._punchSeq = null;
     this.kickCombo = 0; // 0 = Push snap kick, 1 = High neck roundhouse
     this.dropkickType = 'FORWARD'; // 'FORWARD', 'SIDE', 'BACKWARD'
 
@@ -866,6 +870,13 @@ class PlayerOperator {
       this.survivorLeftHand = character.getObjectByName('mixamorigLeftHand');
       this.survivorLeftArm = character.getObjectByName('mixamorigLeftArm');
       this.survivorLeftForeArm = character.getObjectByName('mixamorigLeftForeArm');
+      // v3.27: shoulders were NEVER captured — animateSurvivorPunch() and
+      // animateSurvivorHolster() early-returned on the missing refs, so the
+      // procedural punch/holster arm motion never rendered (the punch was a
+      // no-op, the holster moved forearms only). Capture them so the
+      // overrides actually drive the arms.
+      this.survivorLeftShoulder = character.getObjectByName('mixamorigLeftShoulder');
+      this.survivorRightShoulder = character.getObjectByName('mixamorigRightShoulder');
       this.survivorSpine = character.getObjectByName('mixamorigSpine');
       this.survivorSpine1 = character.getObjectByName('mixamorigSpine1');
       this.survivorSpine2 = character.getObjectByName('mixamorigSpine2');
@@ -1056,8 +1067,10 @@ class PlayerOperator {
     // (locomotion, aim/shoot, reload, hit, death) and loads at match
     // start. fadeToAction falls back if a stunt clip is missing.
     const STUNT_ANIM_KEYS = new Set(['wallRunLeft', 'wallRunRight', 'wallFlip', 'flyingKick', 'jumpForward', 'jumpBackward']);
-    for (const [key, path] of Object.entries(animMap)) {
-      if (deferredOnly ? !STUNT_ANIM_KEYS.has(key) : STUNT_ANIM_KEYS.has(key)) continue;
+    // v3.27 RETRY: a single failed fetch (flaky mobile network) used to
+    // leave the clip missing forever — no action, T-pose. Retry each clip
+    // up to 3 times; the watchdog pose covers the gap meanwhile.
+    const loadOneAnim = (key, path, attempt) => {
       fbxLoader.load(
         path,
         (fbx) => {
@@ -1132,9 +1145,18 @@ class PlayerOperator {
         },
         undefined,
         (err) => {
-          console.warn(`[Player] Failed to load anim ${key} from ${path}:`, err);
+          if (attempt < 3 && !this.actions[key]) {
+            console.warn(`[Player] Anim ${key} load failed (try ${attempt}/3), retrying in ${2 * attempt}s:`, err && err.message ? err.message : err);
+            setTimeout(() => loadOneAnim(key, path, attempt + 1), 2000 * attempt);
+          } else {
+            console.warn(`[Player] Failed to load anim ${key} from ${path} after 3 tries:`, err);
+          }
         }
       );
+    };
+    for (const [key, path] of Object.entries(animMap)) {
+      if (deferredOnly ? !STUNT_ANIM_KEYS.has(key) : STUNT_ANIM_KEYS.has(key)) continue;
+      loadOneAnim(key, path, 1);
     }
   }
 
@@ -1234,6 +1256,7 @@ class PlayerOperator {
       if (!this._deathTriggered) {
         this._deathTriggered = true;
         this.isDead = true;
+        this._punchSeq = null; // v3.27: cancel any armed-E punch sequence
         if (this.actions && this.actions['dyingKneel']) {
           this.fadeToAction('dyingKneel', 0.15);
           const clip = this.actions['dyingKneel'].getClip();
@@ -1274,6 +1297,55 @@ class PlayerOperator {
     }
     if (this.isHolstering) this.animateSurvivorHolster(delta);
     if (this.isPunching) this.animateSurvivorPunch();
+    if (this.isKicking) this.animateSurvivorStandingKick();
+
+    // v3.27 PUNCH SEQUENCE CHAIN (armed-E): HOLSTER -> PUNCH -> DRAW.
+    // Each phase starts when the previous one ends (timers above); the
+    // gun is swapped by the holster animation's midpoint, never instantly.
+    // If the player dies mid-sequence the death handler above returns
+    // first, and _punchSeq is cleared on death/restart, so it can never
+    // stick and trap the weapon on the back.
+    if (this._punchSeq === 'holster' && !this.isHolstering) {
+      this._punchSeq = 'punch';
+      this.isPunching = true;
+      this.punchCombo = (this.punchCombo + 1) % 3;
+      const comboDurations = [0.38, 0.44, 0.46];
+      this.punchDuration = comboDurations[this.punchCombo];
+      this.punchTimer = this.punchDuration;
+      this.idleTimer = 0.0;
+      this.boxingCombatTimer = 2.0;
+      if (window.soundEngine && window.soundEngine.playPunch) {
+        window.soundEngine.playPunch();
+      }
+      this.performMeleeAttack();
+    } else if (this._punchSeq === 'punch' && !this.isPunching) {
+      this._punchSeq = 'draw';
+      this.userWeaponPreference = 'HAND';
+      this.isHolstering = true;
+      this.holsterTimer = this.holsterDuration;
+      this.holsterAction = 'DRAW';
+      this.holsterSwapped = false;
+      if (window.soundEngine && window.soundEngine.playWeaponSling) {
+        window.soundEngine.playWeaponSling();
+      }
+    } else if (this._punchSeq === 'draw' && !this.isHolstering) {
+      this._punchSeq = null;
+    }
+
+    // v3.27 POSE OWNERSHIP: when no stunt/punch/holster override owns the
+    // arms, Leon shows a boxing guard in melee mode (gun on back) instead
+    // of the rifle-aim arms holding an invisible rifle. When no mixer
+    // action is running at all (clips failed to load / still streaming),
+    // a procedural neutral pose replaces the Mixamo bind pose (T-pose) so
+    // Leon NEVER renders as a T-pose statue while moving.
+    const _poseOwned = this.isHolstering || this.isPunching || this.isKicking || this.isDropkicking || this.isRolling || this.isWallRunning || this.isWallBackflipping || this.isShootdodging || this.isDead || this.isDying;
+    if (!_poseOwned) {
+      if (this.weaponLocation === 'BACK') {
+        this._applyMeleeGuard();
+      } else if (!this.activeAction || !this.activeAction.isRunning()) {
+        this._applyNoClipFallbackPose(delta, isMoving);
+      }
+    }
 
     const isFiring = Boolean(input && input.mouseLeftHeld);
     const isAiming = Boolean(input && input.mouseRightHeld);
@@ -1300,7 +1372,11 @@ class PlayerOperator {
       }
       if (this.isWallBackflipping) {
         this.fadeToAction('wallFlip', 0.12);
-      } else if (this.isDropkicking || this.isKicking) {
+      } else if (this.isDropkicking) {
+        // v3.27: ONLY the moving/airborne dropkick plays flyingKick. A
+        // stationary kick (isKicking) keeps the locomotion/idle clip as
+        // the body base and plays the procedural standing kick in
+        // animateSurvivorStandingKick() (applied after the mixer above).
         this.fadeToAction('flyingKick', 0.10);
       } else if (this.isRolling) {
         // v3.20: the old `else if (this.isPunching)` branch played the
@@ -1468,10 +1544,13 @@ class PlayerOperator {
     if (this.holsterAction === 'HOLSTER') {
       if (progress < 0.5) {
         const t = progress / 0.5;
-        if (RSh) RSh.rotation.set(-0.50 - 1.35 * t, -0.40 + 0.20 * t, -0.10 + 0.55 * t);
-        if (REl) REl.rotation.set(-1.60 - 0.35 * t, 0.50 - 0.20 * t, 0);
-        if (LSh) LSh.rotation.set(-1.30 + 0.70 * t, 0.75 - 0.50 * t, 0.20 - 0.40 * t);
-        if (LEl) LEl.rotation.set(-0.70 - 0.50 * t, -0.50 + 0.30 * t, 0);
+        // v3.27: Leon's Mixamo shoulders use +X for arm-forward (measured
+        // aim pose LSh/RSh X ~+1.8); the old -X values were the operator's
+        // convention and swung the arms BACKWARD on Leon. X signs flipped.
+        if (RSh) RSh.rotation.set(0.50 + 1.35 * t, -0.40 + 0.20 * t, -0.10 + 0.55 * t);
+        if (REl) REl.rotation.set(1.60 + 0.35 * t, 0.50 - 0.20 * t, 0);
+        if (LSh) LSh.rotation.set(1.30 - 0.70 * t, 0.75 - 0.50 * t, 0.20 - 0.40 * t);
+        if (LEl) LEl.rotation.set(0.70 + 0.50 * t, -0.50 + 0.30 * t, 0);
       } else {
         if (!this.holsterSwapped) {
           this.holsterSwapped = true;
@@ -1479,18 +1558,18 @@ class PlayerOperator {
           if (window.soundEngine && window.soundEngine.playWeaponSling) window.soundEngine.playWeaponSling();
         }
         const t = (progress - 0.5) / 0.5;
-        if (RSh) RSh.rotation.set(-1.85 + 0.70 * t, -0.20 - 0.02 * t, 0.45 - 0.13 * t);
-        if (REl) REl.rotation.set(-1.95 + 0.13 * t, 0.30 - 0.02 * t, 0);
-        if (LSh) LSh.rotation.set(-0.60 - 0.65 * t, 0.25 - 0.03 * t, -0.20 - 0.12 * t);
-        if (LEl) LEl.rotation.set(-1.20 - 0.42 * t, -0.20 - 0.08 * t, 0);
+        if (RSh) RSh.rotation.set(1.85 - 0.70 * t, -0.20 - 0.02 * t, 0.45 - 0.13 * t);
+        if (REl) REl.rotation.set(1.95 - 0.13 * t, 0.30 - 0.02 * t, 0);
+        if (LSh) LSh.rotation.set(0.60 + 0.65 * t, 0.25 - 0.03 * t, -0.20 - 0.12 * t);
+        if (LEl) LEl.rotation.set(1.20 + 0.42 * t, -0.20 - 0.08 * t, 0);
       }
     } else { // DRAW
       if (progress < 0.5) {
         const t = progress / 0.5;
-        if (RSh) RSh.rotation.set(-1.15 - 0.70 * t, -0.22 + 0.02 * t, 0.32 + 0.13 * t);
-        if (REl) REl.rotation.set(-1.82 - 0.13 * t, 0.28 + 0.02 * t, 0);
-        if (LSh) LSh.rotation.set(-1.25 + 0.65 * t, 0.22 + 0.03 * t, -0.32 + 0.12 * t);
-        if (LEl) LEl.rotation.set(-1.62 + 0.42 * t, -0.28 + 0.08 * t, 0);
+        if (RSh) RSh.rotation.set(1.15 + 0.70 * t, -0.22 + 0.02 * t, 0.32 + 0.13 * t);
+        if (REl) REl.rotation.set(1.82 + 0.13 * t, 0.28 + 0.02 * t, 0);
+        if (LSh) LSh.rotation.set(1.25 - 0.65 * t, 0.22 + 0.03 * t, -0.32 + 0.12 * t);
+        if (LEl) LEl.rotation.set(1.62 - 0.42 * t, -0.28 + 0.08 * t, 0);
       } else {
         if (!this.holsterSwapped) {
           this.holsterSwapped = true;
@@ -1498,10 +1577,10 @@ class PlayerOperator {
           if (window.soundEngine && window.soundEngine.playWeaponSling) window.soundEngine.playWeaponSling();
         }
         const t = (progress - 0.5) / 0.5;
-        if (RSh) RSh.rotation.set(-1.85 + 1.35 * t, -0.20 - 0.20 * t, 0.45 - 0.55 * t);
-        if (REl) REl.rotation.set(-1.95 + 0.35 * t, 0.30 + 0.20 * t, 0);
-        if (LSh) LSh.rotation.set(-0.60 - 0.70 * t, 0.25 + 0.50 * t, -0.20 + 0.40 * t);
-        if (LEl) LEl.rotation.set(-1.20 + 0.50 * t, -0.20 - 0.30 * t, 0);
+        if (RSh) RSh.rotation.set(1.85 - 1.35 * t, -0.20 - 0.20 * t, 0.45 - 0.55 * t);
+        if (REl) REl.rotation.set(1.95 - 0.35 * t, 0.30 + 0.20 * t, 0);
+        if (LSh) LSh.rotation.set(0.60 + 0.70 * t, 0.25 + 0.50 * t, -0.20 + 0.40 * t);
+        if (LEl) LEl.rotation.set(1.20 - 0.50 * t, -0.20 - 0.30 * t, 0);
       }
     }
     if (this.holsterTimer <= 0) {
@@ -1511,11 +1590,14 @@ class PlayerOperator {
   }
 
   // v3.20 SURVIVOR PUNCH: no punch mocap clip exists in the assets, so the
-  // punch is a procedural arm extension on Leon's Mixamo shoulders/elbows
-  // (same -1.5 forward convention as the operator's animatePunch). The
-  // punching arm starts from a guard and snaps out on a sin curve; the
-  // other arm holds a guard. Runs after mixer.update() so it overrides
-  // the clip's arms for the punch; the legs/body keep the locomotion clip.
+  // punch is a procedural arm extension on Leon's Mixamo shoulders/elbows.
+  // v3.27: Leon's Mixamo convention is +X for arm-forward (measured aim
+  // pose LSh/RSh X ~+1.8) — the old -X values were the operator's
+  // convention and would have swung the arms BACKWARD on Leon. X signs
+  // flipped. The punching arm starts from a guard and snaps out on a sin
+  // curve; the other arm holds a guard. Runs after mixer.update() so it
+  // overrides the clip's arms for the punch; the legs/body keep the
+  // locomotion clip.
   animateSurvivorPunch() {
     const progress = THREE.MathUtils.clamp(1.0 - (this.punchTimer / this.punchDuration), 0, 1);
     const t = Math.sin(progress * Math.PI); // 0 -> 1 -> 0
@@ -1523,21 +1605,127 @@ class PlayerOperator {
     const RSh = this.survivorRightShoulder, REl = this.survivorRightForeArm;
     if (!LSh || !RSh) return;
     if (this.punchCombo === 0) { // LEFT JAB
-      LSh.rotation.set(-1.20 - 0.30 * t, 0.05, 0);
-      if (LEl) LEl.rotation.set(-1.90 + 1.75 * t, 0, 0);
-      RSh.rotation.set(-1.20, -0.20, 0.25);
-      if (REl) REl.rotation.set(-1.90, 0.20, 0);
+      LSh.rotation.set(1.20 + 0.30 * t, 0.05, 0);
+      if (LEl) LEl.rotation.set(1.90 - 1.75 * t, 0, 0);
+      RSh.rotation.set(1.20, -0.20, 0.25);
+      if (REl) REl.rotation.set(1.90, 0.20, 0);
     } else if (this.punchCombo === 1) { // RIGHT CROSS
-      RSh.rotation.set(-1.20 - 0.30 * t, -0.05, 0);
-      if (REl) REl.rotation.set(-1.90 + 1.75 * t, 0, 0);
-      LSh.rotation.set(-1.20, 0.20, -0.25);
-      if (LEl) LEl.rotation.set(-1.90, -0.20, 0);
+      RSh.rotation.set(1.20 + 0.30 * t, -0.05, 0);
+      if (REl) REl.rotation.set(1.90 - 1.75 * t, 0, 0);
+      LSh.rotation.set(1.20, 0.20, -0.25);
+      if (LEl) LEl.rotation.set(1.90, -0.20, 0);
     } else { // LEFT HOOK (arm across, elbow locked 90°)
-      LSh.rotation.set(-1.20 - 0.20 * t, 0.15 + 0.50 * t, 0);
-      if (LEl) LEl.rotation.set(-1.57, 0, 0);
-      RSh.rotation.set(-1.20, -0.20, 0.25);
-      if (REl) REl.rotation.set(-1.90, 0.20, 0);
+      LSh.rotation.set(1.20 + 0.20 * t, 0.15 + 0.50 * t, 0);
+      if (LEl) LEl.rotation.set(1.57, 0, 0);
+      RSh.rotation.set(1.20, -0.20, 0.25);
+      if (REl) REl.rotation.set(1.90, 0.20, 0);
     }
+  }
+
+  // v3.27 STANDING KICK (stationary K): no standing-kick mocap clip
+  // exists in the assets, so the kick is a procedural leg swing on
+  // Leon's Mixamo leg bones (mirrors the operator's animateKick).
+  // Combo 0 = front snap kick, combo 1 = high roundhouse. Runs after
+  // mixer.update() so it overrides the kicking leg; the body keeps its
+  // locomotion/idle clip (the action selection no longer forces the
+  // flyingKick clip for a stationary kick).
+  animateSurvivorStandingKick() {
+    const progress = THREE.MathUtils.clamp(1.0 - (this.kickTimer / this.kickDuration), 0, 1);
+    const t = Math.sin(progress * Math.PI); // 0 -> 1 -> 0
+    const RUp = this.survivorRightUpLeg, RLeg = this.survivorRightLeg, RFoot = this.survivorRightFoot;
+    if (!RUp || !RLeg) return;
+    // v3.27c: Leon's Mixamo leg bones carry a large rest Z (~+2.9 right /
+    // ~-2.7 left) and the knee bends with NEGATIVE X. The first version
+    // copied the operator's absolute values (thigh Z 0.35, knee +1.6),
+    // which swung the leg straight UP and hyperextended the knee
+    // (screenshot). Drive ONLY X (plus a small Y offset for the
+    // roundhouse across-motion), preserving the clip's Y/Z.
+    if (this.kickCombo === 0) {
+      // HIT 1: FRONT SNAP PUSH KICK (midsection strike)
+      // Support leg untouched — the idle clip already holds it standing.
+      RUp.rotation.x = -1.85 * t;
+      RLeg.rotation.x = (progress < 0.35 ? -1.6 : -0.05) * t;
+      if (RFoot) RFoot.rotation.x = -0.45 * t;
+      if (this.survivorSpine2) this.survivorSpine2.rotation.x = -0.35 * t;
+    } else {
+      // HIT 2: HIGH NECK ROUNDHOUSE KICK
+      // Support leg untouched — the idle clip already holds it standing.
+      if (this.survivorHips) this.survivorHips.rotation.y = -0.85 * t;
+      if (this.survivorSpine2) this.survivorSpine2.rotation.set(-0.20 * t, 0.20 * t, -0.15 * t);
+      let kneeExtension = 0;
+      if (progress < 0.28) {
+        const chamberP = progress / 0.28;
+        RUp.rotation.x = -1.50 * chamberP;
+        RUp.rotation.y += 0.15 * chamberP;
+        kneeExtension = 1.75 * (1.0 - Math.sin(chamberP * Math.PI * 0.5) * 0.2);
+      } else if (progress < 0.65) {
+        const snapP = Math.min(1.0, (progress - 0.28) / 0.18);
+        RUp.rotation.x = -1.48 * t;
+        RUp.rotation.y += 0.15 * t;
+        kneeExtension = 1.40 * (1.0 - snapP) + 0.01 * snapP;
+      } else {
+        const returnP = (progress - 0.65) / 0.35;
+        RUp.rotation.x = -1.48 * (1.0 - returnP);
+        RUp.rotation.y += 0.15 * (1.0 - returnP);
+        kneeExtension = 1.20 * (1.0 - returnP);
+      }
+      RLeg.rotation.x = -kneeExtension;
+      if (RFoot) RFoot.rotation.x = -0.35 * t;
+    }
+    // Guard arms (fists up) while kicking, same as the melee guard.
+    this._applyMeleeGuard();
+  }
+
+  // v3.27 MELEE GUARD: boxing stance for melee mode (gun on back) —
+  // fists up in front of the chin, elbows tucked. Replaces the rifle-aim
+  // arms holding an invisible rifle, which read as a frozen "boxing
+  // stance" the user reported. Runs after mixer.update().
+  _applyMeleeGuard() {
+    const LSh = this.survivorLeftShoulder, RSh = this.survivorRightShoulder;
+    const LEl = this.survivorLeftForeArm, REl = this.survivorRightForeArm;
+    if (LSh) LSh.rotation.set(1.25, 0.20, -0.25);
+    if (RSh) RSh.rotation.set(1.25, -0.20, 0.25);
+    if (LEl) LEl.rotation.set(1.95, -0.20, 0);
+    if (REl) REl.rotation.set(1.95, 0.20, 0);
+  }
+
+  // v3.27 T-POSE FALLBACK: no mixer action is running (Leon's FBX clips
+  // failed to load or are still streaming, so activeAction is null). Drive
+  // a procedural neutral pose so Leon NEVER shows the Mixamo bind pose
+  // (arms straight out, T-pose) while the character controller moves him.
+  // Arms hang at the sides (shoulder X ~3.3 = arm down — measured: X~0.3
+  // is arm UP, X~1.86 is arm forward, so DOWN is ~3.3; Z ~±0.1 = close
+  // to the body — NOT the bind pose X 1.56 / Z ±1.61, arms out).
+  // LEGS — v3.27b FIX: the thigh does NOT use the shoulder convention.
+  // Measured in the live idleAiming clip: thigh Z is L -2.74 / R +2.9
+  // with the feet on the ground, and the wall-run code also plants the
+  // legs with Z ~π-0.4. The thigh points DOWN only when Z ~±π; Z ~0
+  // points it straight UP — the old code (Z ±0.05) put the feet 0.91 m
+  // above the hips, so Leon read as upside down. Slight spread (π-0.25)
+  // for a natural stance; X swing kept for the walk. Knee bends BACK
+  // (shin X negative, as in the live clip: -0.59) — most bent when its
+  // thigh swings forward, straightening when back.
+  // Once a real clip loads and fadeToAction plays it, the watchdog stops
+  // calling this and the mocap clip takes over.
+  _applyNoClipFallbackPose(delta, isMoving) {
+    if (isMoving) this._fallbackWalkPhase = (this._fallbackWalkPhase || 0) + delta * 7;
+    const ph = this._fallbackWalkPhase || 0;
+    const swing = isMoving ? Math.sin(ph) : 0;
+    const LSh = this.survivorLeftShoulder, RSh = this.survivorRightShoulder;
+    const LEl = this.survivorLeftForeArm, REl = this.survivorRightForeArm;
+    // v3.27b: shoulder X is measured from UP (X~0.3 = arm straight up,
+    // X~1.86 = arm forward) — so arms DOWN is X~3.3, NOT X~0.25. The
+    // first version (X 0.25) put the arms straight UP (screenshot).
+    if (LSh) LSh.rotation.set(3.30 - 0.20 * swing, 0, -0.10);
+    if (RSh) RSh.rotation.set(3.30 + 0.20 * swing, 0, 0.10);
+    if (LEl) LEl.rotation.set(0.30, 0, 0);
+    if (REl) REl.rotation.set(0.30, 0, 0);
+    const LUp = this.survivorLeftUpLeg, RUp = this.survivorRightUpLeg;
+    const LLeg = this.survivorLeftLeg, RLeg = this.survivorRightLeg;
+    if (LUp) LUp.rotation.set(0.45 * swing, 0, -(Math.PI - 0.25));
+    if (RUp) RUp.rotation.set(-0.45 * swing, 0, Math.PI - 0.25);
+    if (LLeg) LLeg.rotation.set(-(0.10 + 0.45 * Math.max(0, swing)), 0, 0);
+    if (RLeg) RLeg.rotation.set(-(0.10 + 0.45 * Math.max(0, -swing)), 0, 0);
   }
 
   // Prince of Persia Side Wall Run for Leon S. Kennedy / Mixamo Skeleton
@@ -1992,6 +2180,7 @@ class PlayerOperator {
     const qDown = input.keys['KeyQ'];
     if (qDown && !this._qConsumed && !fullBodyStuntActive && !this.isShootdodging && !this.isHolstering) {
       this._qConsumed = true;
+      this._punchSeq = null; // manual Q owns the holster now — cancel any auto punch sequence
       const targetPref = this.userWeaponPreference === 'HAND' ? 'BACK' : 'HAND';
       this.userWeaponPreference = targetPref;
       this.isHolstering = true;
@@ -2658,25 +2847,25 @@ class PlayerOperator {
       }
       return;
     } else {
-      // ARMED MODE: Pressing E directly transitions to melee punch!
+      // ARMED MODE: Pressing E starts the v3.27 punch sequence — HOLSTER
+      // (gun to back, animated) -> PUNCH swing -> DRAW (gun back in hand,
+      // animated). The old code slammed the gun to the back instantly and
+      // punched with no draw ever, so the gun never came back. The punch
+      // itself (swing + damage) fires when the holster finishes, chained
+      // in updateSurvivorKinematics below.
       const canQuickPunch = !this.isRolling && !this.isKicking && !this.isDropkicking && !this.isWallRunning && !this.isWallBackflipping && !this.isShootdodging;
-      if (input.keys['KeyE'] && !this._eConsumed && canQuickPunch) {
+      if (input.keys['KeyE'] && !this._eConsumed && canQuickPunch && !this._punchSeq && !this.isHolstering) {
         this._eConsumed = true;
+        this._punchSeq = 'holster';
         this.userWeaponPreference = 'BACK';
-        this.setWeaponLocation('BACK');
-        this.isPunching = true;
-        this.punchCombo = (this.punchCombo + 1) % 3;
-        const comboDurations = [0.38, 0.44, 0.46];
-        this.punchDuration = comboDurations[this.punchCombo];
-        this.punchTimer = this.punchDuration;
+        this.isHolstering = true;
+        this.holsterTimer = this.holsterDuration;
+        this.holsterAction = 'HOLSTER';
+        this.holsterSwapped = false;
         this.idleTimer = 0.0;
-        this.boxingCombatTimer = 2.0; // Maintain boxing stance briefly (was 5s — felt locked)
-
-        if (window.soundEngine && window.soundEngine.playPunch) {
-          window.soundEngine.playPunch();
+        if (window.soundEngine && window.soundEngine.playWeaponSling) {
+          window.soundEngine.playWeaponSling();
         }
-
-        this.performMeleeAttack();
         if (window.game && window.game.notify) {
           window.game.notify('MELEE BOXING READY // E OR L-CLICK TO PUNCH');
         }
