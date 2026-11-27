@@ -1066,3 +1066,34 @@ body.touch #touch-buttons {
 body.menu-open #hud-overlay,
 body.menu-open #custom-crosshair,
 body.menu-open #touch-ui { display: none !important; }
+
+/* ================= ROTATE PROMPT (v3.25) ================= */
+/* iOS Safari has no fullscreen API and no orientation lock, and no browser
+   can force a rotation — so portrait phones get this overlay until the
+   device is turned landscape. Hidden everywhere else (desktop, landscape). */
+#rotate-prompt {
+  position: fixed; inset: 0; z-index: 20000;
+  display: none; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; padding: 24px; text-align: center;
+  background: #04060a; color: #e8f0f2;
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  #rotate-prompt { display: flex; }
+}
+.rp-phone {
+  width: 54px; height: 96px; border: 3px solid #39ff6a; border-radius: 10px;
+  position: relative; animation: rp-rotate 1.8s ease-in-out infinite;
+}
+.rp-screen { position: absolute; inset: 8px; background: rgba(57, 255, 106, .18); border-radius: 4px; }
+@keyframes rp-rotate { 0%, 25% { transform: rotate(0deg); } 65%, 100% { transform: rotate(90deg); } }
+.rp-title {
+  font-family: 'Orbitron', sans-serif; font-size: 20px; font-weight: 900;
+  letter-spacing: 4px; color: #39ff6a; text-shadow: 0 0 16px rgba(57, 255, 106, .5);
+}
+.rp-sub { font-size: 13px; letter-spacing: 3px; opacity: .8; }
+.rp-hs-tip { display: none; font-size: 12px; line-height: 1.6; opacity: .65; max-width: 300px; }
+body.ios-not-standalone #rotate-prompt .rp-hs-tip { display: block; }
+/* Menu Home Screen tip (v3.25): shown on iOS Safari when NOT launched from
+   the Home Screen icon — JS unhides it. */
+.menu-hs-tip { font-size: 12px; letter-spacing: .5px; opacity: .75; margin-top: 12px; line-height: 1.5; }
+.menu-hs-tip.hidden { display: none; }

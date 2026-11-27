@@ -87,6 +87,7 @@ class OutbreakGame {
     // until the player presses START GAME). The loading screen runs from
     // _beginMatchLoad, after START.
     this.initMenu();
+    this.initPortraitMode(); // v3.25: rotate prompt support (iOS has no fullscreen/orientation-lock APIs)
 
     window.addEventListener('resize', () => this.onWindowResize());
 
@@ -900,6 +901,61 @@ class OutbreakGame {
     }
   }
 
+  // --- Portrait mode / rotate prompt (v3.25) ---
+  // iOS Safari has no fullscreen API and no orientation lock, and no
+  // browser can force a rotation — so the rotate overlay (pure CSS,
+  // portrait + coarse pointer) does the asking. This JS only: (a) shows
+  // the iPhone "Add to Home Screen" tip when not in standalone mode,
+  // (b) pauses the match while the overlay covers the screen so zombies
+  // don't kill a player who can't see, and auto-resumes on landscape
+  // ONLY if this listener paused it — never touches a manual/settings
+  // pause (settings close re-applies this rule too, see toggleSettingsModal).
+  initPortraitMode() {
+    this._isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.MSStream;
+    this._isStandalone = (window.navigator && window.navigator.standalone === true) ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (this._isIOS && !this._isStandalone) {
+      document.body.classList.add('ios-not-standalone');
+      const hsTip = document.getElementById('menu-hs-tip');
+      if (hsTip) hsTip.classList.remove('hidden');
+    }
+    if (!window.matchMedia) return;
+    this._portraitMQ = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
+    const onChange = () => this._applyPortraitPause();
+    if (this._portraitMQ.addEventListener) this._portraitMQ.addEventListener('change', onChange);
+    else if (this._portraitMQ.addListener) this._portraitMQ.addListener(onChange);
+    // Rotation also fires orientationchange — a second trigger, so the
+    // pause never depends on one event type alone.
+    window.addEventListener('orientationchange', onChange);
+    this._applyPortraitPause();
+  }
+
+  _applyPortraitPause() {
+    if (!this._matchStarted) return;
+    const modal = document.getElementById('settings-modal');
+    const over = document.getElementById('gameover-overlay');
+    const blocked = (modal && !modal.classList.contains('hidden')) ||
+      (over && !over.classList.contains('hidden'));
+    // Portrait is read from the live viewport dimensions (always fresh),
+    // not the MediaQueryList value (which can lag a rotation).
+    const portraitPhone = this.isTouch && window.innerHeight > window.innerWidth;
+    if (portraitPhone) {
+      // Portrait phone: pause behind the overlay (only if actually running).
+      if (!this.isPaused && !blocked) {
+        this.isPaused = true;
+        this._portraitPaused = true;
+        this._sdkGameplayStop();
+      }
+    } else if (this._portraitPaused) {
+      // Back to landscape: resume only if WE paused it and nothing else holds a pause.
+      if (!blocked) {
+        this.isPaused = false;
+        this._portraitPaused = false;
+        this._sdkGameplayStart();
+      }
+    }
+  }
+
   // --- Fullscreen (mobile) ---
   // Browsers only allow fullscreen from a user gesture, so we request it on
   // the first tap and also offer the fullscreen button to toggle it back.
@@ -1046,6 +1102,8 @@ class OutbreakGame {
     this.isPaused = show ? true : (this._matchStarted ? false : true);
 
     modal.classList.toggle('hidden', !show);
+    // v3.25: closing settings must not unpause a portrait-paused match.
+    if (!show) this._applyPortraitPause();
     if (show) {
       this.input.mouseLeftHeld = false;
       this.input.mouseRightHeld = false;
@@ -1240,6 +1298,10 @@ class OutbreakGame {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // v3.25: a rotation is also a resize — re-apply the portrait-pause
+    // rule here too, so the pause doesn't depend on the MediaQueryList
+    // 'change' event alone (some browsers dispatch it unreliably).
+    this._applyPortraitPause();
   }
 
   // Trauma-based camera shake (game-feel): shake = trauma^2, summed sines
