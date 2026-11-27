@@ -110,6 +110,7 @@ class PlayerOperator {
     this.holsterDuration = 0.44;
     this.holsterAction = 'HOLSTER'; // 'HOLSTER' (to back) or 'DRAW' (to hand)
     this.holsterSwapped = false;
+    this._gunHandBlend = 0; // v3.28: 0 = face-aligned barrel, 1 = clip hand-line
 
     // Combat & Stunts System
     this.timeScale = 1.0;
@@ -1511,21 +1512,83 @@ class PlayerOperator {
       }
     }
 
-    // 2. Mathematical Two-Hand Gun Orientation Solver:
-    // Locks rifle's barrel forward onto crosshair target in world space with aim pitch.
-    // Places socket at palm center and scale at 76.0 so the handguard lands directly in the left hand!
+    // 2. v3.28 Two-Hand Gun Orientation:
+    // The Mixamo rifle clips (idleAiming, run/walk forward) pose the hands
+    // around a rifle carried ~30-35° diagonally across the body, but the
+    // old solver forced the barrel dead-straight forward every frame, so
+    // the left hand floated 19-23 cm off the handguard (probe
+    // run_gun_probe.json). The gun now follows the clip's own hand line
+    // whenever Leon is NOT aiming/firing; ADS/fire keep the old
+    // face-aligned barrel so the crosshair stays true (fire() is hitscan
+    // from the camera). Blends over ~0.22 s, no snap on aim toggle.
+    // NOTE: the "Dynamic Level Weapon Alignment" block in update() also
+    // writes tpRifle.quaternion every frame — for the survivor it is
+    // neutralised to identity there, otherwise it would overwrite this
+    // socket orientation (the gun is parented through survivorHandSocket,
+    // while that block references the hidden operator's socket).
     if (this.weaponLocation === 'HAND') {
       if (this.survivorHandSocket && this.survivorRightHand) {
-        const targetGunQuat = this.mesh.quaternion.clone();
-        if (aimPitch) {
-          targetGunQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), aimPitch));
-        }
-
+        const targetGunQuat = this._computeGunTargetQuat(aimPitch, delta, isAiming, isFiring);
         const handWorldQuat = new THREE.Quaternion();
         this.survivorRightHand.getWorldQuaternion(handWorldQuat);
         this.survivorHandSocket.quaternion.copy(handWorldQuat.clone().invert().multiply(targetGunQuat));
       }
     }
+  }
+
+  // v3.28: desired WORLD orientation for the rifle while it is in HAND.
+  // ADS / firing -> barrel dead-straight on the crosshair (the old
+  // behaviour; fire() is hitscan from the camera, so aim must not move).
+  // Otherwise -> barrel along the clip's own two-hand line: right-palm
+  // grip to the left hand. The Mixamo rifle clips pose the handguard
+  // ~0.35 m from the grip, and the left hand sits ~0.34 m from the grip
+  // in idle/run/walk, so pointing the barrel at the left hand lands the
+  // handguard in the palm. The hand line is only trusted when it looks
+  // like a real two-handed grip (0.20-0.55 m, pointing forward of the
+  // body) — in the no-clip fallback pose the arms hang at the sides and
+  // the face-aligned barrel is used instead. Blends over ~0.22 s.
+  _computeGunTargetQuat(aimPitch, delta, isAiming, isFiring) {
+    // v3.28 SIGN NOTE: the face quat uses R_x(-aimPitch), NOT +aimPitch.
+    // aimPitch is computed in update() from the camera direction
+    // (deadzone [-0.15, +0.12], damped x0.75): camera looking DOWN gives
+    // a NEGATIVE aimPitch, and R_x(-aimPitch) pitches the barrel DOWN to
+    // follow it (R_x(+a) applied to +Z gives y = -sin(a)). The old solver
+    // used +aimPitch, which pitched the barrel the WRONG way — but the
+    // old "Dynamic Level Weapon Alignment" block applied R_x(-aimPitch)
+    // on top, so the two cancelled and the gun just stayed level in ADS.
+    // With that block neutralised for the survivor, the + sign would
+    // have left the barrel pointing UP while aiming DOWN (measured:
+    // gun +15 deg vs camera -29 deg). -aimPitch makes the barrel track
+    // the crosshair pitch (damped, deadzoned) as the formula intends.
+    const faceQuat = this.mesh.quaternion.clone();
+    if (aimPitch) {
+      faceQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -aimPitch));
+    }
+    let handQuat = null;
+    if (this.tpRifle && this.survivorLeftHand) {
+      const gripW = this.tpRifle.getWorldPosition(new THREE.Vector3());
+      const lhW = this.survivorLeftHand.getWorldPosition(new THREE.Vector3());
+      const toLH = new THREE.Vector3().subVectors(lhW, gripW);
+      const dist = toLH.length();
+      const dir = toLH.normalize();
+      const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
+      if (dist > 0.20 && dist < 0.55 && dir.dot(facing) > 0.25) {
+        const up = new THREE.Vector3(0, 1, 0);
+        let x = new THREE.Vector3().crossVectors(up, dir);
+        if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
+        x.normalize();
+        const y = new THREE.Vector3().crossVectors(dir, x);
+        handQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, dir));
+      }
+    }
+    const wantHand = Boolean(handQuat) && !isAiming && !this.isAiming && !isFiring;
+    const target = wantHand ? 1 : 0;
+    const step = delta > 0 ? delta / 0.22 : 1;
+    this._gunHandBlend = THREE.MathUtils.clamp(
+      this._gunHandBlend + THREE.MathUtils.clamp(target - this._gunHandBlend, -step, step), 0, 1);
+    if (!handQuat || this._gunHandBlend <= 0) return faceQuat;
+    if (this._gunHandBlend >= 1) return handQuat;
+    return faceQuat.clone().slerp(handQuat, this._gunHandBlend);
   }
 
   // v3.20 SURVIVOR HOLSTER: animateHolster() drives the OPERATOR's hidden
@@ -3395,8 +3458,18 @@ class PlayerOperator {
 
     // Dynamic Level Weapon Alignment (PUBG / GTA V Professional Straight Weapon Stance)
     // Eliminates all compound arm roll/yaw tilt: locks rifle 100% straight forward level with crosshair!
+    // v3.28: this block only applies to the hidden OPERATOR rig. For the
+    // survivor the gun is parented through survivorHandSocket and its
+    // orientation is already solved in updateSurvivorKinematics
+    // (_computeGunTargetQuat) — applying the chest alignment here as well
+    // would overwrite it, because this block references the operator's
+    // rightHandSocket. So for the survivor the rifle quaternion stays
+    // neutral (the socket carries the orientation); the recoil slide
+    // below still applies.
     if (this.tpRifle && this.weaponLocation === 'HAND') {
-      if (!this.isHolstering) {
+      if (this.isSurvivorLoaded) {
+        this.tpRifle.quaternion.identity();
+      } else if (!this.isHolstering) {
         const chestWorldQuat = new THREE.Quaternion();
         this.chest.getWorldQuaternion(chestWorldQuat);
         const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -aimPitch);
