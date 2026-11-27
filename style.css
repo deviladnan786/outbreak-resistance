@@ -1067,19 +1067,36 @@ body.menu-open #hud-overlay,
 body.menu-open #custom-crosshair,
 body.menu-open #touch-ui { display: none !important; }
 
-/* ================= ROTATE PROMPT (v3.25) ================= */
+/* ================= ROTATE PROMPT (v3.25, reworked v3.26) ================= */
 /* iOS Safari has no fullscreen API and no orientation lock, and no browser
    can force a rotation — so portrait phones get this overlay until the
-   device is turned landscape. Hidden everywhere else (desktop, landscape). */
+   device is turned landscape. v3.26: shown ONLY by JS
+   (body.show-rotate-prompt) — NEVER by a media query at page load.
+   v3.25's CSS auto-show covered the menu on every portrait phone, so
+   Android users could never reach START even though START auto-rotates +
+   fullscreens there. Two modes:
+   - full-screen (mid-match pause): the opaque overlay, centred.
+   - banner (rp-loading, over the loading screen): a slim bottom bar, so
+     the loading ring + progress bar stay visible above it. */
 #rotate-prompt {
   position: fixed; inset: 0; z-index: 20000;
   display: none; flex-direction: column; align-items: center; justify-content: center;
   gap: 14px; padding: 24px; text-align: center;
   background: #04060a; color: #e8f0f2;
 }
-@media (orientation: portrait) and (pointer: coarse) {
-  #rotate-prompt { display: flex; }
+body.show-rotate-prompt #rotate-prompt { display: flex; }
+/* Loading banner mode: slim bottom bar over the loading screen. */
+body.show-rotate-prompt.rp-loading #rotate-prompt {
+  top: auto; bottom: 0; height: auto;
+  flex-direction: column; gap: 4px;
+  padding: 14px 20px 18px;
+  background: rgba(4, 6, 10, .94);
+  border-top: 1px solid rgba(57, 255, 106, .35);
 }
+body.show-rotate-prompt.rp-loading #rotate-prompt .rp-phone { display: none; }
+body.show-rotate-prompt.rp-loading #rotate-prompt .rp-title { font-size: 16px; letter-spacing: 3px; }
+body.show-rotate-prompt.rp-loading #rotate-prompt .rp-sub { font-size: 11px; letter-spacing: 2px; }
+body.show-rotate-prompt.rp-loading #rotate-prompt .rp-hs-tip { display: none; }
 .rp-phone {
   width: 54px; height: 96px; border: 3px solid #39ff6a; border-radius: 10px;
   position: relative; animation: rp-rotate 1.8s ease-in-out infinite;

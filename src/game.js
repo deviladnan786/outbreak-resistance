@@ -49,6 +49,11 @@ class OutbreakGame {
     // v3.22: match lifecycle — gameplayStart fires at match start only.
     this._matchStarted = false;
     this._matchLoadStarted = false;
+    // v3.26: rotate gate state — _loadingReady = wave-1 load finished and
+    // the match is only waiting for landscape; _rotateGated = the prompt
+    // is currently holding the match at the loading screen.
+    this._loadingReady = false;
+    this._rotateGated = false;
     this._gameplayActive = false;
 
     // Multi-Mode Camera Settings (Toggle with 'V')
@@ -134,6 +139,12 @@ class OutbreakGame {
     // so this is the single fullscreen request — no double toggle.
     if (this.isTouch) this.toggleFullscreen();
     this._beginMatchLoad();
+    // v3.26: ~900ms after START (loading screen is up, fullscreen +
+    // orientation lock have had a beat to engage), check the LIVE
+    // orientation. Android auto-rotated by now → no prompt, ever. Still
+    // portrait (iPhone — no fullscreen/lock APIs) → the prompt shows over
+    // the loading screen and the match waits for a rotation.
+    setTimeout(() => this._syncRotatePrompt(), 900);
   }
 
   // Start loading wave-1 assets only; the loading screen shows progress
@@ -152,6 +163,10 @@ class OutbreakGame {
   // ambience, and kick off the deferred (wave 2-3) background loads.
   beginMatch() {
     if (this._matchStarted) return;
+    // v3.26: the match only ever starts in landscape (loading gate) —
+    // drop the prompt, whatever path got us here.
+    this._setRotatePrompt(false, false);
+    this._rotateGated = false;
     this._matchStarted = true;
     this._loadingDone = true;
     const screen = document.getElementById('loading-screen');
@@ -283,7 +298,10 @@ class OutbreakGame {
         this._loadingDone = true;
         setTimeout(() => {
           if (tip) tip.textContent = 'ALL SYSTEMS READY';
-          this.beginMatch();
+          // v3.26: don't start yet on a portrait phone — the match waits
+          // for landscape (hard gate, no escape hatch).
+          this._loadingReady = true;
+          this._maybeBeginMatch();
         }, 500);
         return;
       }
@@ -319,7 +337,9 @@ class OutbreakGame {
         this._loadingDone = true;
         setProgress(targetProgress());
         if (tip) tip.textContent = 'ALL SYSTEMS READY';
-        this.beginMatch();
+        // v3.26: same rotate gate as the normal path.
+        this._loadingReady = true;
+        this._maybeBeginMatch();
       } else {
         setTimeout(failsafe, 30000);
       }
@@ -901,15 +921,20 @@ class OutbreakGame {
     }
   }
 
-  // --- Portrait mode / rotate prompt (v3.25) ---
+  // --- Portrait mode / rotate prompt (v3.25, reworked v3.26) ---
   // iOS Safari has no fullscreen API and no orientation lock, and no
-  // browser can force a rotation — so the rotate overlay (pure CSS,
-  // portrait + coarse pointer) does the asking. This JS only: (a) shows
-  // the iPhone "Add to Home Screen" tip when not in standalone mode,
-  // (b) pauses the match while the overlay covers the screen so zombies
-  // don't kill a player who can't see, and auto-resumes on landscape
-  // ONLY if this listener paused it — never touches a manual/settings
-  // pause (settings close re-applies this rule too, see toggleSettingsModal).
+  // browser can force a rotation — so the rotate overlay does the asking.
+  // v3.26: the overlay is shown ONLY by JS (body.show-rotate-prompt),
+  // never by a CSS media query at page load — v3.25's auto-show covered
+  // the menu on portrait phones, so Android users could never reach
+  // START. This code: (a) shows the iPhone "Add to Home Screen" tip when
+  // not in standalone mode, (b) pauses the match while the overlay covers
+  // the screen so zombies don't kill a player who can't see, and
+  // auto-resumes on landscape ONLY if this listener paused it — never
+  // touches a manual/settings pause (settings close re-applies this rule
+  // too, see toggleSettingsModal). The prompt itself is driven by
+  // _syncRotatePrompt(), which mirrors the pause state and the loading
+  // gate; _applyPortraitPause() itself is unchanged from v3.25.
   initPortraitMode() {
     this._isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.MSStream;
     this._isStandalone = (window.navigator && window.navigator.standalone === true) ||
@@ -921,13 +946,98 @@ class OutbreakGame {
     }
     if (!window.matchMedia) return;
     this._portraitMQ = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
-    const onChange = () => this._applyPortraitPause();
+    // v3.26: every rotation event also re-syncs the prompt (loading gate
+    // + mid-match pause). _applyPortraitPause() itself is untouched.
+    const onChange = () => { this._applyPortraitPause(); this._syncRotatePrompt(); };
     if (this._portraitMQ.addEventListener) this._portraitMQ.addEventListener('change', onChange);
     else if (this._portraitMQ.addListener) this._portraitMQ.addListener(onChange);
     // Rotation also fires orientationchange — a second trigger, so the
     // pause never depends on one event type alone.
     window.addEventListener('orientationchange', onChange);
     this._applyPortraitPause();
+  }
+
+  // --- Rotate prompt + loading gate (v3.26) ---
+  // Portrait is read from the LIVE viewport dimensions (always fresh),
+  // never from a MediaQueryList value (which can lag a rotation) — the
+  // same rule _applyPortraitPause uses.
+  _isPortraitPhone() {
+    return this.isTouch && window.innerHeight > window.innerWidth;
+  }
+
+  // Show/hide the rotate prompt. loadingMode=true renders it as a slim
+  // bottom banner over the loading screen (progress bar stays visible);
+  // false is the full-screen overlay used for the mid-match pause.
+  _setRotatePrompt(show, loadingMode) {
+    document.body.classList.toggle('show-rotate-prompt', !!show);
+    document.body.classList.toggle('rp-loading', !!show && !!loadingMode);
+    const rp = document.getElementById('rotate-prompt');
+    if (rp) rp.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+
+  // The loading-phase gate: while wave-1 is loading (or finished and
+  // waiting), a portrait touch device sees the prompt banner and the
+  // match is held; landscape clears it and starts the match if loading
+  // is already done. No-op before loading starts and after the match
+  // starts — the mid-match pause owns the prompt from then on.
+  // GRACE: a portrait reading can be TRANSIENT — on Android, entering
+  // fullscreen fires a resize while still portrait, and the orientation
+  // lock rotates a beat later. Showing the prompt on that first portrait
+  // reading would flash it on every Android start. So a portrait reading
+  // only ARMS a 500ms grace timer; the prompt shows only if the device
+  // is STILL portrait when it fires. Any landscape reading cancels the
+  // pending show. (Proven by probe_android_flash.mjs: the banner showed
+  // ~14s after START on a blocked main thread — the 900ms timer itself
+  // can also fire late, so the grace re-checks live dimensions.)
+  _checkRotateGate() {
+    if (!this._matchLoadStarted || this._matchStarted) return;
+    if (this._isPortraitPhone()) {
+      if (this._rotateGateTimer) return; // grace already pending
+      this._rotateGateTimer = setTimeout(() => {
+        this._rotateGateTimer = null;
+        if (this._matchLoadStarted && !this._matchStarted && this._isPortraitPhone()) {
+          this._setRotatePrompt(true, true);
+          this._rotateGated = true;
+        }
+      }, 500);
+    } else {
+      if (this._rotateGateTimer) { clearTimeout(this._rotateGateTimer); this._rotateGateTimer = null; }
+      this._setRotatePrompt(false, false);
+      this._rotateGated = false;
+      if (this._loadingReady) this.beginMatch();
+    }
+  }
+
+  // Start the match only when loading is done AND the device is
+  // landscape (on touch). A portrait phone waits at the loading screen
+  // with the rotate prompt until it is turned — hard gate, no escape
+  // hatch (user's explicit instruction). Desktop / landscape start
+  // immediately, exactly as before.
+  _maybeBeginMatch() {
+    if (this._matchStarted || !this._loadingReady) return;
+    if (this._isPortraitPhone()) {
+      this._setRotatePrompt(true, true);
+      this._rotateGated = true;
+      return;
+    }
+    this._setRotatePrompt(false, false);
+    this._rotateGated = false;
+    this.beginMatch();
+  }
+
+  // Single source of truth for prompt visibility, called after every
+  // event that can change orientation or match phase (post-START timer,
+  // resize, rotation events, settings close). Menu phase: nothing to do
+  // (the prompt never shows there). Loading phase: the gate owns it.
+  // Match running: it follows the portrait-pause state; a manual /
+  // settings pause leaves it alone.
+  _syncRotatePrompt() {
+    if (!this._matchStarted) {
+      this._checkRotateGate();
+      return;
+    }
+    if (this._portraitPaused) this._setRotatePrompt(true, false);
+    else if (!this.isPaused) this._setRotatePrompt(false, false);
   }
 
   _applyPortraitPause() {
@@ -1103,7 +1213,8 @@ class OutbreakGame {
 
     modal.classList.toggle('hidden', !show);
     // v3.25: closing settings must not unpause a portrait-paused match.
-    if (!show) this._applyPortraitPause();
+    // v3.26: re-sync the prompt too (a portrait-paused match keeps it).
+    if (!show) { this._applyPortraitPause(); this._syncRotatePrompt(); }
     if (show) {
       this.input.mouseLeftHeld = false;
       this.input.mouseRightHeld = false;
@@ -1301,7 +1412,10 @@ class OutbreakGame {
     // v3.25: a rotation is also a resize — re-apply the portrait-pause
     // rule here too, so the pause doesn't depend on the MediaQueryList
     // 'change' event alone (some browsers dispatch it unreliably).
+    // v3.26: a rotation is also the loading gate's trigger — re-sync the
+    // prompt here too (same call order: pause first, prompt second).
     this._applyPortraitPause();
+    this._syncRotatePrompt();
   }
 
   // Trauma-based camera shake (game-feel): shake = trauma^2, summed sines
