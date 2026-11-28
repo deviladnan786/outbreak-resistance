@@ -111,6 +111,26 @@ class PlayerOperator {
     this.holsterAction = 'HOLSTER'; // 'HOLSTER' (to back) or 'DRAW' (to hand)
     this.holsterSwapped = false;
     this._gunHandBlend = 0; // v3.28: 0 = face-aligned barrel, 1 = clip hand-line
+    // v3.29 release-twist guard: blend back to the hand line ONLY when
+    // the active clip is a valid two-handed grip clip that has been
+    // playing long enough, and not during/just after a hit reaction.
+    this._gunClipAge = 0; // seconds since the current action started
+    this._gunPostHitT = 0; // face-aligned hold after a hit reaction ends
+    // v3.29 left-hand pin: the override drives the left arm this frame
+    // (sprint / ADS) so the gun stays face-aligned while the hand grips.
+    this._lhPinActive = false;
+    // v3.29 pin poses: [LSh.x, LSh.y, LSh.z, LEl.x, LEl.y, LEl.z] —
+    // seeded from the RUN clip's natural two-hand grip pose
+    // (probe_lh_sweep_v329: LSh [1.7, -0.28, -1.26], LEl [2.06, 0, 1.34],
+    // LH->handguard 0.148 m) and refined by coordinate descent
+    // (probe_lh_pin_refine_v329 + sprint top-up). Measured:
+    // ADS idle 0.067 m, ADS walk 0.121 m, sprint 0.21-0.33 m across the
+    // cycle (v3.28 sprint was 0.56-0.66 m one-handed). The sprint residual
+    // is torso-bob phase variance a static pose cannot track; more
+    // across-body swing was tested and made it WORSE. Shoulder X tracks
+    // aimPitch in the method.
+    this._LH_PIN_SPRINT = [1.62, -0.28, -1.11, 2.06, 0, 1.19];
+    this._LH_PIN_ADS = [1.47, -0.28, -1.03, 2.14, 0, 1.34];
 
     // Combat & Stunts System
     this.timeScale = 1.0;
@@ -172,6 +192,15 @@ class PlayerOperator {
     // so the gun reliably goes to the back, the punch swings, and the gun
     // is drawn back into the hand. null = no sequence running.
     this._punchSeq = null;
+    // v3.29 Mixamo combat: the current punch/kick plays a real mocap
+    // clip (not the procedural override) — section 1 must hold the clip
+    // instead of fading back to locomotion.
+    this._punchUseMocap = false;
+    this._kickUseMocap = false;
+    // v3.29 strike timing: mocap damage lands when the strike lands
+    // (mid-clip), not at the button press.
+    this._meleeStrikeT = 0;
+    this._meleeStrikeDone = false;
     this.kickCombo = 0; // 0 = Push snap kick, 1 = High neck roundhouse
     this.dropkickType = 'FORWARD'; // 'FORWARD', 'SIDE', 'BACKWARD'
 
@@ -212,16 +241,19 @@ class PlayerOperator {
     this.operatorGroup.name = 'ProfessionalOperator';
 
     // Rich, professional military PBR materials
-    const matSuit = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.68, metalness: 0.12 });
-    const matArmor = new THREE.MeshStandardMaterial({ color: 0x14171d, roughness: 0.40, metalness: 0.28 });
+    // v3.29: brightened to Leon's palette (brown jacket, mid-grey plates,
+    // tan gloves) so the placeholder operator is NEVER a black silhouette
+    // if Leon's model fails to load (it renders until Leon loads).
+    const matSuit = new THREE.MeshStandardMaterial({ color: 0x6e4a2e, roughness: 0.68, metalness: 0.12 });
+    const matArmor = new THREE.MeshStandardMaterial({ color: 0x565b66, roughness: 0.40, metalness: 0.28 });
     const matPouches = new THREE.MeshStandardMaterial({ color: 0x6e5e48, roughness: 0.80, metalness: 0.05 });
-    const matHelmet = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.35, metalness: 0.30 });
+    const matHelmet = new THREE.MeshStandardMaterial({ color: 0x4a4438, roughness: 0.35, metalness: 0.30 });
     const matVisor = new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x00b4cc, emissiveIntensity: 0.85, roughness: 0.18, metalness: 0.85 });
     const matChemlight = new THREE.MeshStandardMaterial({ color: 0x00ff66, emissive: 0x00ff66, emissiveIntensity: 1.5, roughness: 0.2 });
-    const matBalaclava = new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.75 });
+    const matBalaclava = new THREE.MeshStandardMaterial({ color: 0x3a3f45, roughness: 0.75 });
     const matSkin = new THREE.MeshStandardMaterial({ color: 0xc28d6c, roughness: 0.60 });
-    const matBoots = new THREE.MeshStandardMaterial({ color: 0x121417, roughness: 0.70, metalness: 0.15 });
-    const matGloves = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.55, metalness: 0.25 });
+    const matBoots = new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.70, metalness: 0.15 });
+    const matGloves = new THREE.MeshStandardMaterial({ color: 0x6e5e48, roughness: 0.55, metalness: 0.25 });
     const matGlovePalm = new THREE.MeshStandardMaterial({ color: 0x584a38, roughness: 0.85 });
     const matSteel = new THREE.MeshStandardMaterial({ color: 0x5a6472, roughness: 0.28, metalness: 0.88 });
     const matGold = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.25, metalness: 0.85 });
@@ -785,9 +817,13 @@ class PlayerOperator {
       this.tpRifle.parent.remove(this.tpRifle);
     }
 
-    // vanguard.fbx root has scale 0.01, so a child gun requires scale 76.0 to render at true 0.76m tactical scale.
-    // Procedural operator root has scale 1.0, so gun scale is 0.68.
-    const gunScale = this.isSurvivorLoaded ? 76.0 : 0.68;
+    // v3.29: the gun model is 1.32 local units long (stock z=-0.35 to
+    // muzzle z=0.97), NOT 1.0 — scale 76.0 rendered it at 1.007 m
+    // stock-to-muzzle. Net 63.6 in the x0.01 survivor hierarchy (0.636 in
+    // the scale-1.0 operator) renders a true 0.84 m M4.
+    // vanguard.fbx root has scale 0.01, so a child gun requires scale 63.6 to render at true 0.84m tactical scale.
+    // Procedural operator root has scale 1.0, so gun scale is 0.636.
+    const gunScale = this.isSurvivorLoaded ? 63.6 : 0.636;
 
     if (location === 'BACK') {
       const targetSocket = (this.isSurvivorLoaded && this.survivorBackSocket) ? this.survivorBackSocket : this.backSlingSocket;
@@ -832,22 +868,45 @@ class PlayerOperator {
     const gltfLoader = (typeof THREE.GLTFLoader !== 'undefined') ? new THREE.GLTFLoader() : null;
 
     // Load ultra-optimized WebP PBR textures (Reduced from 10.8 MB to only 878 KB!)
-    const texLoader = new THREE.TextureLoader();
-    const diffMap = texLoader.load('assets/leon_diffuse.webp');
-    if (diffMap.colorSpace !== undefined) diffMap.colorSpace = THREE.SRGBColorSpace;
-    const normMap = texLoader.load('assets/leon_normal.webp');
-    const roughMap = texLoader.load('assets/leon_roughness.webp');
-    const metalMap = texLoader.load('assets/leon_metallic.webp');
-
+    // v3.29 TEXTURE RESILIENCE: the old code loaded the diffuse with no
+    // onError and no fallback — one failed/decode-failed texture left
+    // Leon pure black forever. The material starts as jacket brown and
+    // only turns white (map * color) once the diffuse actually arrives;
+    // every texture retries 3x before giving up.
     const leonMaterial = new THREE.MeshStandardMaterial({
-      map: diffMap,
-      normalMap: normMap,
-      roughnessMap: roughMap,
-      metalnessMap: metalMap,
+      color: 0x6e4a2e, // jacket-brown fallback — never pure black
       roughness: 0.75,
       metalness: 0.15
     });
     leonMaterial.skinning = true;
+    const texLoader = new THREE.TextureLoader();
+    const loadLeonTex = (url, assign, attempt) => {
+      texLoader.load(
+        url,
+        (tex) => { assign(tex); leonMaterial.needsUpdate = true; },
+        undefined,
+        () => {
+          if (attempt < 3) {
+            console.warn(`[Player] Texture ${url} failed (try ${attempt}/3), retrying in ${2 * attempt}s`);
+            setTimeout(() => loadLeonTex(url, assign, attempt + 1), 2000 * attempt);
+          } else {
+            console.warn(`[Player] Texture ${url} failed after 3 tries — keeping fallback color`);
+          }
+        }
+      );
+    };
+    // v3.29 sRGB FIX: the old line `if (diffMap.colorSpace !== undefined)
+    // diffMap.colorSpace = THREE.SRGBColorSpace` is dead code in r128
+    // (Texture has no colorSpace until r152) — the diffuse was sampled
+    // as linear and rendered too dark. r128 API: texture.encoding.
+    loadLeonTex('assets/leon_diffuse.webp', (tex) => {
+      tex.encoding = THREE.sRGBEncoding;
+      leonMaterial.map = tex;
+      leonMaterial.color.set(0xffffff);
+    }, 1);
+    loadLeonTex('assets/leon_normal.webp', (tex) => { leonMaterial.normalMap = tex; }, 1);
+    loadLeonTex('assets/leon_roughness.webp', (tex) => { leonMaterial.roughnessMap = tex; }, 1);
+    loadLeonTex('assets/leon_metallic.webp', (tex) => { leonMaterial.metalnessMap = tex; }, 1);
 
     const setupLeonCharacter = (character) => {
       character.name = 'LeonSKennedy';
@@ -924,22 +983,33 @@ class PlayerOperator {
       this.operatorGroup.add(character);
       this.isSurvivorLoaded = true;
 
-      // Re-attach weapon to the Mixamo hand socket with 76.0 scale
+      // Re-attach weapon to the Mixamo hand socket with 63.6 scale (v3.29: true 0.84 m M4)
       this.setWeaponLocation(this.weaponLocation || 'HAND');
       console.log('[Player] Leon S. Kennedy Loaded & Activated (Optimized GLB + WebP Textures)!');
     };
 
     // Load optimized GLB (3.5 MB instead of 13.8 MB FBX) with fallback to FBX
-    if (gltfLoader) {
+    // v3.29 GLB RETRY: a single failed fetch (flaky mobile network) used
+    // to fall straight through to the FBX — retry the GLB 3x first
+    // (same 2s/4s pattern as the v3.27 anim-clip retry).
+    const tryLoadGlb = (attempt) => {
       gltfLoader.load(
         'assets/leon_welded.glb',
         (gltf) => setupLeonCharacter(gltf.scene),
         undefined,
         (err) => {
-          console.warn('[Player] Could not load leon_welded.glb, falling back to leon.fbx:', err);
-          fbxLoader.load('assets/leon.fbx', setupLeonCharacter, undefined, (e) => console.error('[Player] Failed to load Leon:', e));
+          if (attempt < 3) {
+            console.warn(`[Player] leon_welded.glb failed (try ${attempt}/3), retrying in ${2 * attempt}s:`, err);
+            setTimeout(() => tryLoadGlb(attempt + 1), 2000 * attempt);
+          } else {
+            console.warn('[Player] Could not load leon_welded.glb after 3 tries, falling back to leon.fbx:', err);
+            fbxLoader.load('assets/leon.fbx', setupLeonCharacter, undefined, (e) => console.error('[Player] Failed to load Leon:', e));
+          }
         }
       );
+    };
+    if (gltfLoader) {
+      tryLoadGlb(1);
     } else {
       fbxLoader.load('assets/leon.fbx', setupLeonCharacter, undefined, (e) => console.error('[Player] Failed to load Leon:', e));
     }
@@ -1027,6 +1097,15 @@ class PlayerOperator {
       wallFlip: 'assets/Run To Flip.fbx',
       flyingKick: 'assets/Flying Kick.fbx',
 
+      // v3.29 — Mixamo Combat Pack (Leon): real punch/kick mocap, wired
+      // in updateSurvivorKinematics. punchCombo.fbx is a bonus 4-punch
+      // sequence, NOT the jab+cross+hook triple — extracted but NOT wired.
+      punchJab: 'assets/Combat Pack/punch jab.fbx',
+      punchCross: 'assets/Combat Pack/punch cross.fbx',
+      punchHook: 'assets/Combat Pack/punch hook.fbx',
+      kickFront: 'assets/Combat Pack/kick front.fbx',
+      kickRoundhouse: 'assets/Combat Pack/kick roundhouse.fbx',
+
       // v3.18 — Mixamo hit/death clips (animation-only FBX, extracted from
       // the pack-demo downloads; same pipeline as the zombie clips).
       // hitReaction = armed hit, headHit = melee-mode hit, dyingKneel =
@@ -1055,12 +1134,20 @@ class PlayerOperator {
     ]);
     const hitClipKeys = new Set(['hitReaction', 'headHit', 'dyingKneel']);
 
+    // v3.29: rifleFire LOOPS now (was LoopOnce+clamped — its frozen end
+    // frame held the LH 0.78 m off the gun pointing backward, and the
+    // release blend whipped the barrel to that hand line: the v3.28
+    // fire-release twist). While firing it loops; on release the
+    // kinematics switches to idleAiming.
     const singleShotActions = new Set([
-      'wallFlip', 'flyingKick', 'rifleFire',
+      'wallFlip', 'flyingKick',
       'jumpUp', 'jumpDown',
       'turn90Left', 'turn90Right', 'crouchTurn90Left', 'crouchTurn90Right',
       'deathFront', 'deathBack', 'deathRight', 'deathFrontHeadshot', 'deathBackHeadshot', 'deathCrouchHeadshot',
-      'hitReaction', 'headHit', 'dyingKneel'
+      'hitReaction', 'headHit', 'dyingKneel',
+      // v3.29 combat strikes: self-contained (start + end at guard),
+      // so clamping at the end frame is a guard pose, not a twist.
+      'punchJab', 'punchCross', 'punchHook', 'kickFront', 'kickRoundhouse'
     ]);
 
     // v3.22 — STUNT clips (wall run / backflip / shootdodge / kick):
@@ -1112,7 +1199,10 @@ class PlayerOperator {
             // bones Leon doesn't have + 'Armature.*' root tracks (see
             // LEON_BONES above — an unbound track would bind to the mixer
             // root and twist the whole character).
-            if (hitClipKeys.has(key)) {
+            // v3.29: the Combat Pack clips carry the same extra bones
+            // (full finger sets, HeadTop_End, Toe_End) — filter them too.
+            const boneFilterKeys = new Set([...hitClipKeys, 'punchJab', 'punchCross', 'punchHook', 'kickFront', 'kickRoundhouse']);
+            if (boneFilterKeys.has(key)) {
               clip.tracks = clip.tracks.filter((t) => {
                 const dot = t.name.lastIndexOf('.');
                 const node = dot >= 0 ? t.name.slice(0, dot) : t.name;
@@ -1202,6 +1292,9 @@ class PlayerOperator {
       .play();
 
     this.activeAction = nextAction;
+    // v3.29: the release-twist guard counts time on the current clip —
+    // reset whenever the action actually changes.
+    if (this.currentActionName !== target) this._gunClipAge = 0;
     this.currentActionName = target;
   }
 
@@ -1258,6 +1351,7 @@ class PlayerOperator {
         this._deathTriggered = true;
         this.isDead = true;
         this._punchSeq = null; // v3.27: cancel any armed-E punch sequence
+        this._punchUseMocap = false; this._kickUseMocap = false; this._meleeStrikeT = 0; // v3.29: cancel any mocap strike
         if (this.actions && this.actions['dyingKneel']) {
           this.fadeToAction('dyingKneel', 0.15);
           const clip = this.actions['dyingKneel'].getClip();
@@ -1297,8 +1391,20 @@ class PlayerOperator {
       if (this.boxingCombatTimer < 0) this.boxingCombatTimer = 0;
     }
     if (this.isHolstering) this.animateSurvivorHolster(delta);
-    if (this.isPunching) this.animateSurvivorPunch();
-    if (this.isKicking) this.animateSurvivorStandingKick();
+    if (this.isPunching && !this._punchUseMocap) this.animateSurvivorPunch();
+    if (this.isKicking && !this._kickUseMocap) this.animateSurvivorStandingKick();
+    // v3.29 strike timing: a mocap strike's damage lands mid-clip.
+    if (this._meleeStrikeT > 0) {
+      this._meleeStrikeT -= delta;
+      if (this._meleeStrikeT <= 0 && !this._meleeStrikeDone) {
+        this._meleeStrikeDone = true;
+        this.performMeleeAttack();
+      }
+    }
+    // v3.29 left-hand pin (sprint / ADS) — drives the left arm onto the
+    // handguard; runs after the mixer so it wins the frame. Skipped
+    // while a punch/kick/holster/hit owns the arms (see _applyLeftHandPin).
+    this._applyLeftHandPin(input, aimPitch);
 
     // v3.27 PUNCH SEQUENCE CHAIN (armed-E): HOLSTER -> PUNCH -> DRAW.
     // Each phase starts when the previous one ends (timers above); the
@@ -1310,15 +1416,37 @@ class PlayerOperator {
       this._punchSeq = 'punch';
       this.isPunching = true;
       this.punchCombo = (this.punchCombo + 1) % 3;
-      const comboDurations = [0.38, 0.44, 0.46];
-      this.punchDuration = comboDurations[this.punchCombo];
+      // v3.29 MIXAMO PUNCH: jab -> cross -> hook from the Combat Pack,
+      // replacing the procedural arm override. The clips are full strikes
+      // (start + end at guard); play them snappy at 1.75x and let the
+      // phase last the whole clip. Damage lands on the strike (mid-clip),
+      // not at the button press. If a clip hasn't loaded, fall back to
+      // the v3.27 procedural punch (same durations, immediate damage).
+      const punchClips = ['punchJab', 'punchCross', 'punchHook'];
+      const punchStrikeFrac = [0.32, 0.55, 0.50];
+      const punchKey = punchClips[this.punchCombo];
+      const punchAction = this.actions && this.actions[punchKey];
+      this._punchUseMocap = Boolean(punchAction);
+      if (this._punchUseMocap) {
+        const punchTs = 1.75;
+        this.fadeToAction(punchKey, 0.12);
+        punchAction.setEffectiveTimeScale(punchTs);
+        const punchClip = punchAction.getClip();
+        this.punchDuration = (punchClip ? punchClip.duration : 0.5) / punchTs;
+        this._meleeStrikeT = punchStrikeFrac[this.punchCombo] * this.punchDuration;
+        this._meleeStrikeDone = false;
+      } else {
+        const comboDurations = [0.38, 0.44, 0.46];
+        this.punchDuration = comboDurations[this.punchCombo];
+        this._meleeStrikeT = 0;
+        this.performMeleeAttack();
+      }
       this.punchTimer = this.punchDuration;
       this.idleTimer = 0.0;
       this.boxingCombatTimer = 2.0;
       if (window.soundEngine && window.soundEngine.playPunch) {
         window.soundEngine.playPunch();
       }
-      this.performMeleeAttack();
     } else if (this._punchSeq === 'punch' && !this.isPunching) {
       this._punchSeq = 'draw';
       this.userWeaponPreference = 'HAND';
@@ -1424,6 +1552,11 @@ class PlayerOperator {
         // eating it. When the timer ends, locomotion resumes below.
         this._hitReactT -= delta;
         this.fadeToAction(this._hitReactClip || 'hitReaction', 0.08);
+      } else if ((this.isPunching && this._punchUseMocap) || (this.isKicking && this._kickUseMocap)) {
+        // v3.29: a mocap strike clip owns the whole body — hold it.
+        // Locomotion resumes when the strike timer ends (isPunching /
+        // isKicking clear). Hit reactions (above) and stunts (wall run /
+        // dropkick / roll / shootdodge, before it) still interrupt.
       } else if (!this.isGrounded) {
         // Tactical Airborne Jumping (Mixamo jump up / loop / down)
         if (this.velocityY > 1.2) {
@@ -1560,6 +1693,11 @@ class PlayerOperator {
     // have left the barrel pointing UP while aiming DOWN (measured:
     // gun +15 deg vs camera -29 deg). -aimPitch makes the barrel track
     // the crosshair pitch (damped, deadzoned) as the formula intends.
+    // v3.29 release-twist guard bookkeeping: clip age ticks while the
+    // gun is in hand; the post-hit hold re-arms on every hit frame.
+    this._gunClipAge = (this._gunClipAge || 0) + (delta || 0);
+    if (this._hitReactT > 0) this._gunPostHitT = 0.35;
+    else if (this._gunPostHitT > 0) this._gunPostHitT = Math.max(0, this._gunPostHitT - (delta || 0));
     const faceQuat = this.mesh.quaternion.clone();
     if (aimPitch) {
       faceQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -aimPitch));
@@ -1581,7 +1719,20 @@ class PlayerOperator {
         handQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, dir));
       }
     }
-    const wantHand = Boolean(handQuat) && !isAiming && !this.isAiming && !isFiring;
+    // v3.29: the hand line is only trusted when the ACTIVE clip is a
+    // real two-handed grip clip (locomotion/idle) that has been playing
+    // long enough to settle out of its crossfade — NOT the frozen end
+    // frame of rifleFire, NOT a hit reaction, NOT a strike/stunt clip.
+    // The geometry trust check above is the second gate, not the first.
+    // While the left-hand pin is active (sprint / ADS) the barrel stays
+    // face-aligned and the pin holds the hand on the gun instead.
+    const _cn = this.currentActionName || '';
+    const _clipOK = _cn === 'idleAiming' || _cn === 'rifleIdle' || _cn === 'idle' ||
+      _cn === 'rifleRun' || _cn === 'rifleWalk' ||
+      _cn === 'jumpUp' || _cn === 'jumpLoop' || _cn === 'jumpDown' ||
+      _cn.indexOf('run') === 0 || _cn.indexOf('walk') === 0 || _cn.indexOf('crouch') === 0;
+    const wantHand = Boolean(handQuat) && _clipOK && this._gunClipAge > 0.25 &&
+      this._gunPostHitT <= 0 && !this._lhPinActive && !isAiming && !this.isAiming && !isFiring;
     const target = wantHand ? 1 : 0;
     const step = delta > 0 ? delta / 0.22 : 1;
     this._gunHandBlend = THREE.MathUtils.clamp(
@@ -1750,6 +1901,38 @@ class PlayerOperator {
     if (RSh) RSh.rotation.set(1.25, -0.20, 0.25);
     if (LEl) LEl.rotation.set(1.95, -0.20, 0);
     if (REl) REl.rotation.set(1.95, 0.20, 0);
+  }
+
+  // v3.29 LEFT-HAND PIN: during sprint and ADS the Mixamo clips leave
+  // the left hand off the gun (sprintFwd is one-handed by design — the
+  // arm pumps at the side; ADS floats 20-25 cm because the barrel must
+  // stay on the crosshair). Pin the left arm onto the handguard with
+  // fixed shoulder/elbow values (probe-tuned, see _LH_PIN_SPRINT /
+  // _LH_PIN_ADS) + aimPitch tracking on shoulder X so the hand follows
+  // the gun's pitch. Runs after mixer.update() so it wins the frame.
+  // The gun solver stays face-aligned while the pin is active (it reads
+  // _lhPinActive) — the pin moves the HAND to the gun, not the gun to
+  // the hand. Skipped while a punch/kick/holster/hit/stunt owns the
+  // arms, and whenever the gun is not in HAND.
+  _applyLeftHandPin(input, aimPitch) {
+    this._lhPinActive = false;
+    if (!this.isSurvivorLoaded || this.weaponLocation !== 'HAND') return;
+    if (this.isPunching || this.isKicking || this.isHolstering || this.isDropkicking ||
+        this.isRolling || this.isWallRunning || this.isWallBackflipping || this.isShootdodging) return;
+    if (this._hitReactT > 0 || this.isDead || this.isDying) return;
+    const pinAiming = Boolean(input && input.mouseRightHeld) || this.isAiming;
+    const pinSprint = Boolean(this.isSprinting);
+    if (!pinAiming && !pinSprint) return;
+    const LSh = this.survivorLeftShoulder, LEl = this.survivorLeftForeArm;
+    if (!LSh || !LEl) return;
+    // Shoulder X: 0.3 = arm up, 1.86 = forward, 3.3 = down (measured
+    // v3.27). The gun pitches with aimPitch (face quat R_x(-aimPitch)),
+    // so the shoulder swings the same amount and the hand tracks the
+    // handguard up/down: looking down (aimPitch < 0) raises X.
+    const pose = pinSprint ? this._LH_PIN_SPRINT : this._LH_PIN_ADS;
+    LSh.rotation.set(pose[0] - (aimPitch || 0), pose[1], pose[2]);
+    LEl.rotation.set(pose[3], pose[4], pose[5] !== undefined ? pose[5] : 0);
+    this._lhPinActive = true;
   }
 
   // v3.27 T-POSE FALLBACK: no mixer action is running (Leon's FBX clips
@@ -2539,12 +2722,32 @@ class PlayerOperator {
         if (window.soundEngine && window.soundEngine.playFlyingDropkick) window.soundEngine.playFlyingDropkick();
       } else {
         // [Martial Arts]: 2-HIT MARTIAL KICK COMBO (Stationary K: Hit 1 = Snap Kick, Hit 2 = Action Hero High Neck Roundhouse)
+        // v3.29 MIXAMO KICK: front snap -> roundhouse from the Combat
+        // Pack, replacing the procedural leg swing. Same pattern as the
+        // punch: full clip at 1.75x, damage on the strike (mid-clip).
+        // Falls back to the v3.27 procedural kick if a clip is missing.
         this.isKicking = true;
         this.kickCombo = (this.kickCombo + 1) % 2;
-        this.kickDuration = this.kickCombo === 0 ? 0.48 : 0.75;
+        const kickClips = ['kickFront', 'kickRoundhouse'];
+        const kickStrikeFrac = [0.65, 0.41];
+        const kickKey = kickClips[this.kickCombo];
+        const kickAction = (this.isSurvivorLoaded && this.actions) ? this.actions[kickKey] : null;
+        this._kickUseMocap = Boolean(kickAction);
+        if (this._kickUseMocap) {
+          const kickTs = 1.75;
+          this.fadeToAction(kickKey, 0.12);
+          kickAction.setEffectiveTimeScale(kickTs);
+          const kickClip = kickAction.getClip();
+          this.kickDuration = (kickClip ? kickClip.duration : 0.5) / kickTs;
+          this._meleeStrikeT = kickStrikeFrac[this.kickCombo] * this.kickDuration;
+          this._meleeStrikeDone = false;
+        } else {
+          this.kickDuration = this.kickCombo === 0 ? 0.48 : 0.75;
+          this._meleeStrikeT = 0;
+          this.performMeleeAttack(); // stationary kick damages zombies in front
+        }
         this.kickTimer = this.kickDuration;
         this.setWeaponLocation('BACK');
-        this.performMeleeAttack(); // stationary kick damages zombies in front
         if (window.soundEngine && window.soundEngine.playKick) window.soundEngine.playKick();
       }
     }
@@ -2872,7 +3075,15 @@ class PlayerOperator {
       // E is the TOGGLE: press E again to EXIT melee and draw the rifle.
       // (Previously E in melee just punched again, so there was no way out
       // except Q — and Q felt unresponsive. Now E toggles out cleanly.)
-      if (input.keys['KeyE'] && !this._eMeleeConsumed && !this.isPunching) {
+      // v3.29 FIX: do NOT toggle out while a punch sequence is running.
+      // The armed-E punch holsters the gun to the back MID-SEQUENCE; the
+      // E key is still held at that moment, so without this guard the
+      // toggle fired on the same press, hijacked the holster into a
+      // DRAW, and the punch played with the rifle back in the right
+      // hand (proven by diag_v329 punch trace: HOLSTER swapped to BACK
+      // at the midpoint, then a DRAW re-armed and returned it to HAND
+      // before the punch phase).
+      if (input.keys['KeyE'] && !this._eMeleeConsumed && !this.isPunching && !this._punchSeq) {
         this._eMeleeConsumed = true;
         this.userWeaponPreference = 'HAND';
         this.boxingCombatTimer = 0;
@@ -2896,8 +3107,28 @@ class PlayerOperator {
       if (punchTrigger && !this.isPunching) {
         this.isPunching = true;
         this.punchCombo = (this.punchCombo + 1) % 3; // 0 = Left Jab, 1 = Right Cross, 2 = Left Hook
-        const comboDurations = [0.38, 0.44, 0.46];
-        this.punchDuration = comboDurations[this.punchCombo];
+        // v3.29 MIXAMO PUNCH (melee mode): same Combat Pack clips as the
+        // armed-E sequence — the procedural punch is fully replaced in
+        // both punch paths. Falls back to v3.27 procedural if unloaded.
+        const punchClips = ['punchJab', 'punchCross', 'punchHook'];
+        const punchStrikeFrac = [0.32, 0.55, 0.50];
+        const punchKey = punchClips[this.punchCombo];
+        const punchAction = this.actions && this.actions[punchKey];
+        this._punchUseMocap = Boolean(punchAction);
+        if (this._punchUseMocap) {
+          const punchTs = 1.75;
+          this.fadeToAction(punchKey, 0.12);
+          punchAction.setEffectiveTimeScale(punchTs);
+          const punchClip = punchAction.getClip();
+          this.punchDuration = (punchClip ? punchClip.duration : 0.5) / punchTs;
+          this._meleeStrikeT = punchStrikeFrac[this.punchCombo] * this.punchDuration;
+          this._meleeStrikeDone = false;
+        } else {
+          const comboDurations = [0.38, 0.44, 0.46];
+          this.punchDuration = comboDurations[this.punchCombo];
+          this._meleeStrikeT = 0;
+          this.performMeleeAttack();
+        }
         this.punchTimer = this.punchDuration;
         this.idleTimer = 0.0;
         this.boxingCombatTimer = 2.0; // Maintain boxing stance briefly (was 5s — felt locked)
@@ -2905,8 +3136,6 @@ class PlayerOperator {
         if (window.soundEngine && window.soundEngine.playPunch) {
           window.soundEngine.playPunch();
         }
-
-        this.performMeleeAttack();
       }
       return;
     } else {
@@ -2919,6 +3148,10 @@ class PlayerOperator {
       const canQuickPunch = !this.isRolling && !this.isKicking && !this.isDropkicking && !this.isWallRunning && !this.isWallBackflipping && !this.isShootdodging;
       if (input.keys['KeyE'] && !this._eConsumed && canQuickPunch && !this._punchSeq && !this.isHolstering) {
         this._eConsumed = true;
+        // v3.29: consume the melee-mode E toggle for this same press, so
+        // the melee branch (weaponLocation === 'BACK') cannot hijack the
+        // punch holster into a DRAW while E is still held.
+        this._eMeleeConsumed = true;
         this._punchSeq = 'holster';
         this.userWeaponPreference = 'BACK';
         this.isHolstering = true;
@@ -2934,7 +3167,11 @@ class PlayerOperator {
         }
         return;
       }
-      if (!input.keys['KeyE']) this._eConsumed = false;
+      // v3.29: reset the melee E-toggle consumption here too — the
+      // melee branch's own reset only runs while the weapon is on the
+      // back, so a consumed flag set by an armed-E punch would otherwise
+      // stick and block a later legitimate melee-exit E press.
+      if (!input.keys['KeyE']) { this._eConsumed = false; this._eMeleeConsumed = false; }
     }
 
     // ARMED MODE: M4A1 Tactical Rifle Handling

@@ -513,6 +513,8 @@ class OutbreakGame {
     // clear every combat/stunt flag so nothing from the death carries over
     p.isPunching = false; p.punchTimer = 0;
     p._punchSeq = null; // v3.27: cancel any armed-E punch sequence
+    p._punchUseMocap = false; p._kickUseMocap = false; p._meleeStrikeT = 0; // v3.29: cancel any mocap strike
+    p._gunHandBlend = 0; p._gunClipAge = 0; p._gunPostHitT = 0; p._lhPinActive = false; // v3.29 gun solver reset
     p.boxingCombatTimer = 0;
     p.isHolstering = false; p.holsterTimer = 0;
     p.isKicking = false; p.kickTimer = 0;
