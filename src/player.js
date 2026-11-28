@@ -39,11 +39,16 @@
 // extraction, so the leg cannot reach the ground; that needs a
 // Hips-Y re-extraction (follow-up, not v3.35).
 const LOCO_NATURAL_SPEED = {
-  runFwd: 4.4, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
+  // v3.36: runFwd is the 23f "Rifle Run / Running With Rifle Aimed" —
+  // measured natural 2.8 m/s (stepped-clip analysis). The other 7 run
+  // directions still use the 16f 8-way clips (4.4).
+  runFwd: 2.8, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
   runFwdLeft: 4.4, runFwdRight: 4.4, runBwdLeft: 4.4, runBwdRight: 4.4,
   walkFwd: 1.9, walkBwd: 1.9, walkLeft: 1.9, walkRight: 1.9,
   walkFwdLeft: 1.9, walkFwdRight: 1.9, walkBwdLeft: 1.9, walkBwdRight: 1.9,
-  sprintFwd: 4.6, sprintBwd: 4.6, sprintLeft: 4.6, sprintRight: 4.6,
+  // v3.36: sprintFwd is the 21f "Rifle Run / Running With Rifle Down" —
+  // measured natural 3.8 m/s. Other sprint directions keep old clips (4.6).
+  sprintFwd: 3.8, sprintBwd: 4.6, sprintLeft: 4.6, sprintRight: 4.6,
   sprintFwdLeft: 4.6, sprintFwdRight: 4.6, sprintBwdLeft: 4.6, sprintBwdRight: 4.6,
   crouchWalkFwd: 2.0, crouchWalkBwd: 2.0, crouchWalkLeft: 2.0, crouchWalkRight: 2.0,
   crouchWalkFwdLeft: 2.0, crouchWalkFwdRight: 2.0, crouchWalkBwdLeft: 2.0, crouchWalkBwdRight: 2.0,
@@ -62,9 +67,16 @@ class PlayerOperator {
     this.currentGroundY = 0;
     this.radius = 0.42;
 
-    this.walkSpeed = 2.4;
+    // v3.36: walkSpeed = the 23f run clip's MEASURED natural speed (2.8),
+    // never hardcoded — 4.4 was only the old 16f clip's measured value.
+    // (User rule 2026-11-28: speed is set FROM the clip's measurement.)
+    this.walkSpeed = 2.8;
     this.sprintSpeed = 5.8;
     this.adsSpeed = 1.6;
+    // v3.36: crouch keeps its v3.35 absolute speed (1.39) — it must not
+    // inherit the new run speed (walkSpeed * 0.58 would be 2.55, and the
+    // crouch clip (natural 2.0) would slide forward at ts 1.28).
+    this.crouchSpeed = 1.39;
 
     this.acceleration = 48.0;
     this.friction = 16.0;
@@ -839,6 +851,10 @@ class PlayerOperator {
     // the IK puts the left hand on the new gun with no other change.
     this._lhGripMarker = new THREE.Object3D();
     this._lhGripMarker.name = 'LeftGripMarker';
+    // v3.36: 0.30 is only the CONSTRUCTION default — _applyLeftHandIK
+    // sets .z per state every frame (0.45 everywhere except ADS-walk and
+    // firing runFwd/runFwdLeft/runBwdRight, which keep 0.30; see there
+    // for the numbers).
     this._lhGripMarker.position.set(0, 0.09, 0.30);
     this.tpRifle.add(this._lhGripMarker);
     this.setWeaponLocation('HAND');
@@ -1106,7 +1122,9 @@ class PlayerOperator {
       // Pack (assets/Rifle Run/) — replaces the original pack files,
       // which were downloads for a different character. Same motion,
       // namespace-stripped + Hips location stripped at extraction.
-      runFwd: 'assets/Rifle Run/run forward.fbx',
+      // v3.36: 23f "Rifle Run / Running With Rifle Aimed" (Leonard) —
+      // Hips Y kept (rebased, rest-relative) at extraction; see loader.
+      runFwd: 'assets/Rifle Run Aimed/run rifle aimed.fbx',
       runBwd: 'assets/Rifle Run/run backward.fbx',
       runLeft: 'assets/Rifle Run/run left.fbx',
       runRight: 'assets/Rifle Run/run right.fbx',
@@ -1126,7 +1144,12 @@ class PlayerOperator {
       walkBwdRight: 'assets/Rifle 8-Way Locomotion Pack/walk backward right.fbx',
 
       // 8-Way Sprint (Shift + Movement):
-      sprintFwd: 'assets/Rifle 8-Way Locomotion Pack/sprint forward.fbx',
+      // v3.36: 21f "Rifle Run / Running With Rifle Down" (Leonard) —
+      // two-handed (LH-RH 0.42 m, steady) per Blender measurement, so it
+      // replaces the one-handed sprintFwd. Hips Y kept. The sprint IK
+      // stays (the clip holds the hands near the receiver, not on the
+      // handguard — the IK still has to bring the palm to the marker).
+      sprintFwd: 'assets/Rifle Run Down/run rifle down.fbx',
       sprintBwd: 'assets/Rifle 8-Way Locomotion Pack/sprint backward.fbx',
       sprintLeft: 'assets/Rifle 8-Way Locomotion Pack/sprint left.fbx',
       sprintRight: 'assets/Rifle 8-Way Locomotion Pack/sprint right.fbx',
@@ -1267,9 +1290,41 @@ class PlayerOperator {
               }
             }
 
+            // v3.36: keep Hips Y for the two re-extracted Rifle Run clips
+            // (runFwd 23f, sprintFwd 21f) — Hips Y was stripped at
+            // extraction before v3.36, leaving Hips Y constant so the
+            // 0.89 m leg could not reach the ground (foot float ~0.25 m).
+            // Rebase is REST-RELATIVE, not first-frame-relative:
+            // Y' = bindY + (Y - 95.926). The dyingKneel formula
+            // (Y - Y0, Y0 = first keyframe) does NOT work here — frame 1
+            // is mid-bob near the bottom, so (Y - Y0) is mostly positive
+            // and RAISES the hips (simulated: +0.187 m float, WORSE than
+            // stripping). 95.926 cm is Leonard's Hips rest height,
+            // measured at extraction (both clips, same character). X/Z
+            // frozen at bind so the clip stays in place (In Place).
+            // bind is cached on first use: the Hips bone's live
+            // .position is only the bind pose until a Hips-animating
+            // clip plays, so read it once before any of these clips run.
+            const HIPS_Y_KEEP_KEYS = new Set(['runFwd', 'sprintFwd']);
+            if (HIPS_Y_KEEP_KEYS.has(key)) {
+              const hipsTrack = clip.tracks.find((t) => t.name.endsWith('.position') && t.name.indexOf('Hips') >= 0);
+              if (hipsTrack && this.survivorHips) {
+                if (this._hipsBind === undefined) this._hipsBind = this.survivorHips.position.clone();
+                const bind = this._hipsBind;
+                const v = hipsTrack.values;
+                for (let i = 0; i < v.length; i += 3) {
+                  v[i] = bind.x;
+                  v[i + 1] = bind.y + (v[i + 1] - 95.926);
+                  v[i + 2] = bind.z;
+                }
+                hipsTrack._keepHipsY = true;
+              }
+            }
+
             // Strip root translation track to ensure game physics manages player position & collisions cleanly
-            // (except the dyingKneel Hips drop above — it IS the fall).
-            clip.tracks = clip.tracks.filter(t => !t.name.endsWith('.position') || t._keepDeathDrop);
+            // (except the dyingKneel Hips drop above — it IS the fall — and
+            // the v3.36 Hips Y bob above, which IS the foot plant).
+            clip.tracks = clip.tracks.filter(t => !t.name.endsWith('.position') || t._keepDeathDrop || t._keepHipsY);
 
             // v3.18 BONE FILTER (new hit/death clips only): drop tracks for
             // bones Leon doesn't have + 'Armature.*' root tracks (see
@@ -1280,8 +1335,10 @@ class PlayerOperator {
             // v3.32: the Rifle Run extracts carry the same extra bones
             // (520 fcurves, all-bones bake) — filter them too, or the
             // unbound tracks bind to the mixer root and twist the body.
+            // v3.36: the new 21f sprint clip is also an all-bones bake
+            // (659 fcurves) — sprintFwd joins the filter set.
             const boneFilterKeys = new Set([...hitClipKeys, 'punchJab', 'punchCross', 'punchHook', 'kickFront', 'kickRoundhouse',
-              'runFwd', 'runBwd', 'runLeft', 'runRight', 'runFwdLeft', 'runFwdRight', 'runBwdLeft', 'runBwdRight']);
+              'runFwd', 'runBwd', 'runLeft', 'runRight', 'runFwdLeft', 'runFwdRight', 'runBwdLeft', 'runBwdRight', 'sprintFwd']);
             if (boneFilterKeys.has(key)) {
               clip.tracks = clip.tracks.filter((t) => {
                 const dot = t.name.lastIndexOf('.');
@@ -1749,18 +1806,20 @@ class PlayerOperator {
 
   // v3.35 — LOCOMOTION SPEED MATCHING. Each Mixamo locomotion clip has
   // a NATURAL ground speed (the speed at which the feet plant instead of
-  // sliding): measured live by stepping the mixer and tracking the foot's
-  // backward speed during stance (probe_natural_speed_v335.json), and
-  // cross-checked against the v3.34 diagnosis (run 3.4 m/s live).
-  //   run* 3.4 m/s (plain W 2.4 -> 0.71x; firing strafe 2.4 -> 0.71x)
-  //   walk* 1.9 m/s (ADS walk 1.6 -> 0.84x)
-  //   sprint* 3.4 m/s (sprint 5.8 -> 1.71x; the clip is a 3.4 m/s sprint
-  //     played faster — the diagnosis inferred the same 1.7 m stride)
-  //   crouchWalk* 2.1 m/s (crouch 1.39 -> 0.66x)
-  // timeScale = moveSpeed / naturalSpeed. Applied every frame while
-  // moving (fadeToAction resets it to 1 on action change, so it must be
-  // re-applied). Only locomotion clips are scaled — combat/idle/hit
-  // clips keep their authored rate. Move speeds are NOT changed.
+  // sliding): measured by stepping the mixer and tracking the foot's
+  // backward speed during stance. timeScale = moveSpeed / naturalSpeed,
+  // applied every frame while moving (fadeToAction resets it to 1 on
+  // action change, so it must be re-applied). Only locomotion clips are
+  // scaled — combat/idle/hit clips keep their authored rate.
+  //   v3.35 (old 16f clips): run* 4.4, walk* 1.9, sprint* 4.6, crouchWalk* 2.0.
+  //   v3.36: runFwd is the 23f Rifle Run (measured 2.8; plain W 2.8 -> 1.00x,
+  //     firing strafe 2.8 -> 1.00x); sprintFwd is the 21f Rifle Run Down
+  //     (measured 3.8; sprint 5.8 -> 1.53x). walk* 1.9 (ADS 1.6 -> 0.84x),
+  //     crouchWalk* 2.0 (crouch 1.39 -> 0.70x). The other 7 run/sprint
+  //     directions still use the old clips (run* 4.4, sprint* 4.6).
+  //   NOTE: the pre-v3.36 comment here quoted run/sprint 3.4 m/s — that was
+  //     the v3.34 diagnosis estimate, WRONG; the v3.35 stepped-clip table
+  //     (LOCO_NATURAL_SPEED) is the true value. Do not revive 3.4.
   _applyLocoTimeScale() {
     const natural = LOCO_NATURAL_SPEED[this.currentActionName];
     if (!natural) return;
@@ -2108,6 +2167,19 @@ class PlayerOperator {
     const LArm = this.survivorLeftArm, LFore = this.survivorLeftForeArm;
     const LHand = this.survivorLeftHand, LSh = this.survivorLeftShoulder;
     if (!LArm || !LFore || !LHand || !LSh || !this._lhGripMarker) return;
+    // v3.36 PER-STATE MARKER (live probes v336b/v336d/v336f, standing):
+    // 0.45 puts the palm mid-handguard in ADS idle (tSeg 0.531, LH 0.033,
+    // elbow 89-92), sprint (tSeg 0.33, LH 0.051, elbow 52.2) and firing
+    // Left/Right/Bwd/FwdRight/BwdLeft (tSeg ~0.53, LH 0.033-0.046,
+    // elbow 31-81) — but it locks the elbow nearly straight (7.2 deg,
+    // the v3.34 failure mode) in ADS WALK (7.2-21.6 deg) and in firing
+    // Fwd/FwdLeft/BwdRight (7.2 deg constant; at 0.30 Fwd is 27-35 deg
+    // and the two diagonals are 7-18 deg — pre-existing clip poses, not
+    // a v3.36 regression). Those states keep 0.30. Set every frame so
+    // the marker is correct the moment the IK engages.
+    const firingLock = Boolean(input && input.mouseLeftHeld) &&
+      (this.currentActionName === 'runFwd' || this.currentActionName === 'runFwdLeft' || this.currentActionName === 'runBwdRight');
+    this._lhGripMarker.position.z = ((this.isAiming && this.isMoving) || firingLock) ? 0.30 : 0.45;
     // Fresh world matrices: the mixer + spine dampening already ran
     // this frame, but the gun socket quat is one frame old here (the
     // gun solver runs later in updateSurvivorKinematics) — the marker
@@ -3087,7 +3159,7 @@ class PlayerOperator {
       targetVelZ = this.shootdodgeDir.z * diveSpeed;
     } else if (isMoving) {
       let speed = this.walkSpeed;
-      if (this.isCrouching) speed = this.walkSpeed * 0.58;
+      if (this.isCrouching) speed = this.crouchSpeed; // v3.36: fixed 1.39, see above
       else if (this.isSprinting) speed = this.sprintSpeed;
       else if (this.isAiming) speed = this.adsSpeed;
       // v3.35: remember the ground speed for the locomotion timeScale
@@ -3151,7 +3223,7 @@ class PlayerOperator {
     else if (!this.isGrounded) this.moveState = 'AIRBORNE';
     else if (this.isCrouching) this.moveState = isMoving ? 'CROUCH WALKING' : 'CROUCHING';
     else if (this.isSprinting) this.moveState = 'SPRINTING';
-    else if (isMoving) this.moveState = 'WALKING';
+    else if (isMoving) this.moveState = this.isAiming ? 'WALKING' : 'RUNNING'; // v3.36: plain W runs (runFwd) — the badge lied; ADS keeps WALKING (tactical walk 1.6 m/s)
     else if (this.idleTimer >= 5.0) this.moveState = 'TACTICAL IDLE SCAN';
     else if (this.weaponLocation === 'BACK') this.moveState = this.boxingCombatTimer > 0 ? 'BOXING GUARD (UNARMED)' : 'UNARMED (RELAXED)';
     else this.moveState = 'COMBAT READY';
