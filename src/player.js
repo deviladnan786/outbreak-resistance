@@ -39,10 +39,12 @@
 // extraction, so the leg cannot reach the ground; that needs a
 // Hips-Y re-extraction (follow-up, not v3.35).
 const LOCO_NATURAL_SPEED = {
-  // v3.36: runFwd is the 23f "Rifle Run / Running With Rifle Aimed" —
-  // measured natural 2.8 m/s (stepped-clip analysis). The other 7 run
-  // directions still use the 16f 8-way clips (4.4).
-  runFwd: 2.8, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
+  // v3.37: runFwd is BACK on the old 16f "Run Forward" clip —
+  // measured natural 4.4 m/s (stepped-clip analysis, v3.35). The 23f
+  // "Running With Rifle Aimed" clip (v3.36) bowed the head (-33.8 deg)
+  // and hid the face in plain run, so it no longer drives runFwd.
+  // All 8 run directions are the 16f 8-way clips (4.4) again.
+  runFwd: 4.4, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
   runFwdLeft: 4.4, runFwdRight: 4.4, runBwdLeft: 4.4, runBwdRight: 4.4,
   walkFwd: 1.9, walkBwd: 1.9, walkLeft: 1.9, walkRight: 1.9,
   walkFwdLeft: 1.9, walkFwdRight: 1.9, walkBwdLeft: 1.9, walkBwdRight: 1.9,
@@ -53,6 +55,48 @@ const LOCO_NATURAL_SPEED = {
   crouchWalkFwd: 2.0, crouchWalkBwd: 2.0, crouchWalkLeft: 2.0, crouchWalkRight: 2.0,
   crouchWalkFwdLeft: 2.0, crouchWalkFwdRight: 2.0, crouchWalkBwdLeft: 2.0, crouchWalkBwdRight: 2.0,
 };
+
+// v3.37 — RUN HEAD-PITCH LIFT: the old 16f runFwd clip bows the head
+// (live world pitch ~-23.7 deg: torso lean Spine 7.7/14.9/14.5 deg +
+// Neck local X -11.4 deg + Head local X -1.8 deg), so Leon's face hides
+// in plain run. Lift Neck + Head local X by -14 deg TOTAL (split -7 deg
+// each, i.e. half the constant per bone) while plain-running, so the head
+// world pitch reads ~-10 deg (looking forward). runFwd ONLY — see the
+// gate in updateSurvivorKinematics. KNOB: if the live head pitch is still low/high, change
+// this one value; the 50/50 Neck/Head split stays.
+const _RUN_HEAD_YAW_DAMP = THREE.MathUtils.degToRad(+32);
+
+// v3.37 — RUN HEAD-YAW DAMP (same runFwd-only gate + 5/s ramp as the pitch
+// lift, sharing _runHeadLiftW): the old 16f runFwd clip twists the head
+// ~-32 deg in world yaw (live baseline n=30: mean -32.1 deg, range
+// -36.1...-26.5 deg — face in 3/4 view, nose to Leon's right), from the
+// torso twist (Hips local Y -41.6...-31.3 deg, mean -37.3 deg). Turn Neck +
+// Head local Y by +32 deg TOTAL (split +16 deg each, half the constant per
+// bone) while plain-running, so the head world yaw reads ~0 deg.
+// SIGN IS POSITIVE AND MEASURED — DO NOT "FIX" IT TO -32 BY ANALOGY WITH
+// THE PITCH LIFT: a bone-chain probe (probe_yaw_sign.mjs, 24 in-frame
+// +/-10 deg tests across the run cycle, restore drift 0.0 deg) measured
+// World(+10 deg local Y) = base + 10.07 deg and World(-10 deg) = base -
+// 9.99 deg, i.e. slope +1.003 — local +Y maps 1:1 to world yaw, NOT
+// inverted. (The pitch lift inverted because local +X is rotated by the
+// Y-twist; local Y is the twist axis itself, so it survives unrotated.)
+// Measured model: World(C) ~= -32.1 + 1.00*C, so C = +32 deg gives
+// World ~= 0 deg; the cycle's own +/-5 deg yaw swing stays inside +/-10 deg.
+// KNOB: if the live head yaw still reads left/right, change this one value;
+// the 50/50 Neck/Head split stays. The probe also showed a small
+// pitch cross-coupling (~+/-0.8 deg on a +/-10 deg Y test) — the pitch lift
+// is untouched and live pitch is re-checked after this damp lands.
+// SIGN IS INVERTED ON PURPOSE — DO NOT "FIX" IT BACK TO +14: the v3.37
+// verifier measured the +14 deg lift applied exactly as intended locally
+// (Neck local X -4.4 deg vs -11.4 deg undamped, Head local X +5.2 deg
+// vs -1.8 deg undamped — +7 deg each) yet the head world pitch moved
+// -13.7 deg the WRONG way, to -37.4 deg. A bone-chain probe confirmed
+// why: the chain carries huge Y-twists (Hips Y -31...-39 deg in run,
+// Head Y +37 deg in idle), so Neck/Head local +X rotates the face DOWN
+// in world space. Measured model: World(C) ~= -23.7 - 0.98*C, so the
+// correction is inverted almost exactly 1:1 and C = -14 deg gives
+// World ~= -10 deg.
+const _RUN_HEAD_PITCH_LIFT = THREE.MathUtils.degToRad(-14);
 
 class PlayerOperator {
   constructor(scene, camera) {
@@ -67,10 +111,10 @@ class PlayerOperator {
     this.currentGroundY = 0;
     this.radius = 0.42;
 
-    // v3.36: walkSpeed = the 23f run clip's MEASURED natural speed (2.8),
-    // never hardcoded — 4.4 was only the old 16f clip's measured value.
+    // v3.37: walkSpeed = the runFwd clip's MEASURED natural speed (4.4),
+    // never hardcoded — 2.8 was only the v3.36 23f clip's measured value.
     // (User rule 2026-11-28: speed is set FROM the clip's measurement.)
-    this.walkSpeed = 2.8;
+    this.walkSpeed = 4.4;
     this.sprintSpeed = 5.8;
     this.adsSpeed = 1.6;
     // v3.36: crouch keeps its v3.35 absolute speed (1.39) — it must not
@@ -164,6 +208,14 @@ class PlayerOperator {
     // moving its marker (see _lhGripMarker, next to tpRifle).
     this._lhPinActive = false; // kept name: the gun solver reads it
     this._lhIkWeight = 0; // 0 = clip pose, 1 = full IK; ramps at 5/s
+    // v3.37: run head-pitch lift + head-yaw damp blend (see
+    // _RUN_HEAD_PITCH_LIFT / _RUN_HEAD_YAW_DAMP) — 0 = clip pose,
+    // 1 = full -14 deg pitch lift + full +32 deg yaw damp (pitch sign
+    // inverted on purpose: local +X = world DOWN on this chain; yaw sign
+    // positive and measured: local +Y = world +yaw 1:1); ramps at 5/s both ways and
+    // snaps to 0 only when dead/dying — never snaps on a plain
+    // runFwd exit, or the head pops (see updateSurvivorKinematics).
+    this._runHeadLiftW = 0;
 
     // Combat & Stunts System
     this.timeScale = 1.0;
@@ -1021,6 +1073,10 @@ class PlayerOperator {
       this.survivorSpine = character.getObjectByName('mixamorigSpine');
       this.survivorSpine1 = character.getObjectByName('mixamorigSpine1');
       this.survivorSpine2 = character.getObjectByName('mixamorigSpine2');
+      // v3.37: Neck/Head captured for the run head-pitch lift (see
+      // _RUN_HEAD_PITCH_LIFT) — no code wrote these bones before.
+      this.survivorNeck = character.getObjectByName('mixamorigNeck');
+      this.survivorHead = character.getObjectByName('mixamorigHead');
       this.survivorHips = character.getObjectByName('mixamorigHips');
       this.survivorLeftUpLeg = character.getObjectByName('mixamorigLeftUpLeg');
       this.survivorRightUpLeg = character.getObjectByName('mixamorigRightUpLeg');
@@ -1122,9 +1178,12 @@ class PlayerOperator {
       // Pack (assets/Rifle Run/) — replaces the original pack files,
       // which were downloads for a different character. Same motion,
       // namespace-stripped + Hips location stripped at extraction.
-      // v3.36: 23f "Rifle Run / Running With Rifle Aimed" (Leonard) —
-      // Hips Y kept (rebased, rest-relative) at extraction; see loader.
-      runFwd: 'assets/Rifle Run Aimed/run rifle aimed.fbx',
+      // v3.37: REVERTED to the old 16f "Run Forward" (Leonard) — the
+      // v3.36 23f "Running With Rifle Aimed" bowed the head (-33.8 deg)
+      // and hid the face in plain run. The Aimed file stays on disk,
+      // unused by runFwd. Hips Y kept (rebased, rest-relative) at
+      // extraction; see loader.
+      runFwd: 'assets/Rifle Run/run forward.fbx',
       runBwd: 'assets/Rifle Run/run backward.fbx',
       runLeft: 'assets/Rifle Run/run left.fbx',
       runRight: 'assets/Rifle Run/run right.fbx',
@@ -1290,8 +1349,8 @@ class PlayerOperator {
               }
             }
 
-            // v3.36: keep Hips Y for the two re-extracted Rifle Run clips
-            // (runFwd 23f, sprintFwd 21f) — Hips Y was stripped at
+            // v3.36/v3.37: keep Hips Y for the two re-extracted Rifle Run clips
+            // (runFwd 16f, sprintFwd 21f) — Hips Y was stripped at
             // extraction before v3.36, leaving Hips Y constant so the
             // 0.89 m leg could not reach the ground (foot float ~0.25 m).
             // Rebase is REST-RELATIVE, not first-frame-relative:
@@ -1468,6 +1527,47 @@ class PlayerOperator {
         if (this.survivorSpine2) {
           this.survivorSpine2.rotation.z *= 0.35;
           this.survivorSpine2.rotation.y *= 0.35;
+        }
+        // v3.37 RUN HEAD-PITCH LIFT: the old 16f runFwd clip bows the
+        // head (world ~-23.7 deg) — lift Neck + Head local X by -14 deg
+        // total (-7 deg each, half of _RUN_HEAD_PITCH_LIFT per bone) so
+        // the head reads ~-10 deg (looking forward). The sign is
+        // inverted on purpose: local +X = world DOWN on this chain
+        // (see _RUN_HEAD_PITCH_LIFT). The bow comes mostly from the
+        // torso lean, so the correction is applied to Neck + Head, NOT
+        // the spine (the spine damp above touches only .z/.y). runFwd
+        // ONLY: gated on currentActionName. The weight ramps at 5/s
+        // toward the runFwd action's effective weight on entry AND
+        // ramps back down at 5/s toward 0 on exit / when a pose-owner
+        // (punch/kick/holster/dropkick/roll/wall-run/shootdodge/
+        // hit-react) takes over — it must NOT snap to 0: the v3.37
+        // verifier measured the snap jumping the head +14.5 deg in one
+        // step on W-release (-37.9 deg -> -23.4 deg) while the body
+        // crossfades over ~0.15 s. Snap-to-0 survives ONLY for
+        // dead/dying, the hard pose-owner case (the death clip owns
+        // the head outright). The yaw damp below shares this same weight,
+        // gate and ramp: _RUN_HEAD_YAW_DAMP +32 deg local Y (sign positive
+        // and measured 1:1 — see the constant) turns the head back to
+        // ~0 deg world yaw while plain-running. Runs after mixer.update() so it
+        // wins the frame; the mixer re-writes the bones next frame,
+        // so the += is not cumulative.
+        const _headPoseOwned = this.isPunching || this.isKicking || this.isHolstering || this.isDropkicking ||
+          this.isRolling || this.isWallRunning || this.isWallBackflipping || this.isShootdodging ||
+          this._hitReactT > 0 || this.isDead || this.isDying;
+        if (this.isDead || this.isDying) {
+          this._runHeadLiftW = 0;
+        } else {
+          const _liftTarget = (this.currentActionName === 'runFwd' && !_headPoseOwned)
+            ? (this.activeAction ? this.activeAction.getEffectiveWeight() : 1) : 0;
+          const _liftRate = 5;
+          this._runHeadLiftW = THREE.MathUtils.clamp(
+            this._runHeadLiftW + THREE.MathUtils.clamp(_liftTarget - this._runHeadLiftW, -(delta || 0) * _liftRate, (delta || 0) * _liftRate), 0, 1);
+        }
+        if (this._runHeadLiftW > 0) {
+          if (this.survivorNeck) this.survivorNeck.rotation.x += _RUN_HEAD_PITCH_LIFT * 0.5 * this._runHeadLiftW;
+          if (this.survivorHead) this.survivorHead.rotation.x += _RUN_HEAD_PITCH_LIFT * 0.5 * this._runHeadLiftW;
+          if (this.survivorNeck) this.survivorNeck.rotation.y += _RUN_HEAD_YAW_DAMP * 0.5 * this._runHeadLiftW;
+          if (this.survivorHead) this.survivorHead.rotation.y += _RUN_HEAD_YAW_DAMP * 0.5 * this._runHeadLiftW;
         }
         this.survivorModel.updateMatrixWorld(true);
       }
@@ -1812,11 +1912,12 @@ class PlayerOperator {
   // action change, so it must be re-applied). Only locomotion clips are
   // scaled — combat/idle/hit clips keep their authored rate.
   //   v3.35 (old 16f clips): run* 4.4, walk* 1.9, sprint* 4.6, crouchWalk* 2.0.
-  //   v3.36: runFwd is the 23f Rifle Run (measured 2.8; plain W 2.8 -> 1.00x,
-  //     firing strafe 2.8 -> 1.00x); sprintFwd is the 21f Rifle Run Down
-  //     (measured 3.8; sprint 5.8 -> 1.53x). walk* 1.9 (ADS 1.6 -> 0.84x),
-  //     crouchWalk* 2.0 (crouch 1.39 -> 0.70x). The other 7 run/sprint
-  //     directions still use the old clips (run* 4.4, sprint* 4.6).
+  //   v3.37: runFwd is the old 16f clip again (measured 4.4; plain W
+  //     4.4 -> 1.00x, firing strafe 4.4 -> 1.00x); sprintFwd is the
+  //     21f Rifle Run Down (measured 3.8; sprint 5.8 -> 1.53x).
+  //     walk* 1.9 (ADS 1.6 -> 0.84x), crouchWalk* 2.0 (crouch 1.39 ->
+  //     0.70x). The other 7 sprint directions still use the old clips
+  //     (sprint* 4.6); all 8 run directions are 16f (4.4) again.
   //   NOTE: the pre-v3.36 comment here quoted run/sprint 3.4 m/s — that was
   //     the v3.34 diagnosis estimate, WRONG; the v3.35 stepped-clip table
   //     (LOCO_NATURAL_SPEED) is the true value. Do not revive 3.4.
