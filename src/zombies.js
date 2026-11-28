@@ -29,6 +29,78 @@
  * Leg shots do only 25% BODY damage (see player.js) but FULL leg damage.
  */
 
+// =========================================================================
+// v3.35 — WATCHDOG LOADER (global: player.js reuses it — zombies.js loads
+// before player.js in index.html, so this definition wins there).
+// THREE's loaders have NO timeout: a silent TCP stall (request open, no
+// data, no error) never fires onLoad or onError, so the loader waits
+// forever and the loading % freezes (v3.34: stuck at 41%/60%, then the
+// 90 s failsafe forced a degraded match). This wrapper gives every load a
+// watchdog: if neither callback fires within timeoutMs, the attempt counts
+// as failed and retries (a fresh loader.load) up to `retries` times with
+// 2 s / 4 s backoff. A late callback from an abandoned attempt is ignored
+// via the per-attempt `settled` flag, so a resurrected request can never
+// double-apply. Worst case per asset: 3 x 15 s + backoff ~51 s — inside
+// the 90 s failsafe window.
+// Usage: loadWithTimeout(loader, url, onLoad, onError, { timeoutMs, retries })
+// v3.35 CACHE-BUSTER on retry (proven by diag_glb_retry2_v335): the
+// browser coalesces identical in-flight GETs — retrying a hung request
+// with the SAME url just re-attaches to the hung fetch and never issues
+// a new request (GLB hung: 3 watchdog attempts, 1 network request). A
+// distinct url per attempt forces a fresh fetch. The bust token is
+// unique per loadWithTimeout CALL (not just per attempt): a later
+// re-invocation for the same asset (e.g. the post-match texture retry)
+// must not reuse a url that an earlier call already hung. But a
+// re-invocation after a SUCCESS must use the plain url — the game
+// re-loads a few clips, and those must stay cache hits (busting them
+// re-downloads ~1.8 MB). So only urls that previously FAILED are busted
+// on re-invocation. First attempt of a first call uses the plain url
+// (normal loads stay cacheable); every retry / post-failure
+// re-invocation is busted.
+let _loadBustSeq = 0;
+const _loadFailedUrls = new Set();
+function loadWithTimeout(loader, url, onLoad, onError, opts) {
+  const timeoutMs = (opts && opts.timeoutMs) || 15000;
+  const maxAttempts = (opts && opts.retries != null) ? opts.retries + 1 : 3;
+  let attempt = 0;
+  const failedBefore = _loadFailedUrls.has(url);
+  const bustId = ++_loadBustSeq;
+  const failAttempt = (err) => {
+    if (attempt < maxAttempts) {
+      const delay = 2000 * attempt;
+      console.warn('[Load] ' + url + ' failed (attempt ' + attempt + '/' + maxAttempts + '), retrying in ' + (delay / 1000) + 's');
+      setTimeout(tryOnce, delay);
+    } else {
+      console.warn('[Load] ' + url + ' failed after ' + maxAttempts + ' attempts — giving up');
+      _loadFailedUrls.add(url); // a later re-invocation must bust the url
+      onError(err);
+    }
+  };
+  const tryOnce = () => {
+    attempt++;
+    let settled = false;
+    // Distinct url per attempt AND per call (see the cache-buster note
+    // above) — without it a hung fetch is silently reused and the retry
+    // never actually re-fetches.
+    const needBust = attempt > 1 || failedBefore;
+    const fetchUrl = needBust
+      ? url + (url.indexOf('?') === -1 ? '?' : '&') + 'r=' + bustId + '_' + attempt
+      : url;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      console.warn('[Load] TIMEOUT ' + url + ' (attempt ' + attempt + '/' + maxAttempts + ': no response in ' + (timeoutMs / 1000) + 's)');
+      failAttempt(new Error('load timeout after ' + timeoutMs + 'ms: ' + url));
+    }, timeoutMs);
+    loader.load(fetchUrl,
+      (res) => { if (settled) return; settled = true; clearTimeout(timer); onLoad(res); },
+      undefined,
+      (err) => { if (settled) return; settled = true; clearTimeout(timer); failAttempt(err); }
+    );
+  };
+  tryOnce();
+}
+
 const ZOMBIE_TYPES = {
   // --- shamblers (slow, mixed in every wave) ---
   // walker = the RAGGED REVENANT (his own Meshy look, Mixamo-rigged).
@@ -1072,6 +1144,15 @@ class ZombieManager {
     this.deferredLoaded = false;
     this._deferredStarted = false;
     this._wave1Started = false;
+    // v3.35 — settled wave-1 items (success OR failure). The loading %
+    // must count SETTLED items, not just successes: when a template
+    // fails, doneOne() still fires (so the set completes and never
+    // deadlocks), but wave1LoadedCount() only counted successes — the %
+    // then capped below 100% and the match-start gate never fired, so
+    // the game hung on the loading screen with no retry state. A failed
+    // item is settled work; the min-viable gate (not the %) decides
+    // whether the match can start.
+    this._settledItems = new Set();
     this._warmedTypes = new Set();
     this._warmQueue = [];
     this._warmPending = [];
@@ -1110,14 +1191,30 @@ class ZombieManager {
 
   // Loading-screen progress: wave-1 only (the deferred assets are NOT
   // part of the match-start load, so START must not wait for them).
+  // v3.35: counts SETTLED items (loaded or failed), not just successes —
+  // see the _settledItems note in the constructor.
   wave1Total() {
     return WAVE1_TYPES.length + WAVE1_CLIPS.length;
   }
   wave1LoadedCount() {
     let n = 0;
-    for (const k of WAVE1_TYPES) if (this.templates[k]) n++;
-    for (const c of WAVE1_CLIPS) if (this.clips[c]) n++;
+    for (const k of WAVE1_TYPES) if (this._settledItems.has('t:' + k)) n++;
+    for (const c of WAVE1_CLIPS) if (this._settledItems.has('c:' + c)) n++;
     return n;
+  }
+
+  // v3.35 — loading-screen label: friendly names of the wave-1 items
+  // still waiting (characters first, then clips), so the player sees WHAT
+  // is stuck instead of only a frozen %. First entry is the oldest
+  // pending item (they all start together, so it is the longest-waiting).
+  wave1PendingNames() {
+    const out = [];
+    // v3.35: settled (loaded or failed) items leave the pending list —
+    // a failed item must not sit in the label forever as if it were
+    // still loading.
+    for (const k of WAVE1_TYPES) if (!this._settledItems.has('t:' + k)) out.push('zombie ' + k);
+    for (const c of WAVE1_CLIPS) if (!this._settledItems.has('c:' + c)) out.push('clip ' + c);
+    return out;
   }
 
   // A type is spawnable only when its template is loaded AND warmed.
@@ -1173,13 +1270,16 @@ class ZombieManager {
       onDone();
     };
     for (const u of urls) {
-      texLoader.load('assets/zombies/fbx/tex/' + u, (tex) => {
+      // v3.35: watchdog — a stalled texture must time out (then the
+      // template finishes without it) instead of deadlocking the whole
+      // template load, which would freeze the % forever.
+      loadWithTimeout(texLoader, 'assets/zombies/fbx/tex/' + u, (tex) => {
         loaded[u] = tex;
         if (--remaining === 0) finish();
-      }, undefined, (err) => {
+      }, (err) => {
         console.error('[Zombies] Failed to load texture', u, err);
         if (--remaining === 0) finish();
-      });
+      }, { timeoutMs: 15000, retries: 1 });
     }
   }
 
@@ -1192,13 +1292,20 @@ class ZombieManager {
     }
     const loader = new THREE.FBXLoader();
     let pending = typeKeys.length + clipNames.length;
-    const doneOne = () => {
+    // v3.35: record every settled item (success or failure) so the
+    // loading % reaches 100% when the set completes — a failed item
+    // still counts as done work (the min-viable gate decides whether
+    // the match can start, not the %).
+    const doneOne = (key) => {
+      if (key) this._settledItems.add(key);
       pending--;
       if (pending === 0 && onDone) onDone();
     };
     // --- characters ---
     for (const key of typeKeys) {
-      loader.load(ZOMBIE_TYPES[key].file, (fbxObj) => {
+      // v3.35: watchdog — a stalled template must time out + retry, not
+      // freeze the % forever (see loadWithTimeout above).
+      loadWithTimeout(loader, ZOMBIE_TYPES[key].file, (fbxObj) => {
         // UNIT NORMALIZE: Mixamo character FBX files are in cm (~200 tall),
         // the Meshy-rigged walker FBX is in meters (~1.89). FBXLoader does
         // not convert units, so scale cm rigs down to meters by bbox height.
@@ -1231,16 +1338,17 @@ class ZombieManager {
         });
         this._assignZombieTextures(key, fbxObj, () => {
           this.templates[key] = fbxObj;
-          doneOne();
+          doneOne('t:' + key);
         });
-      }, undefined, (err) => {
+      }, (err) => {
         console.error('[Zombies] Failed to load', ZOMBIE_TYPES[key].file, err);
-        doneOne();
-      });
+        doneOne('t:' + key);
+      }, { timeoutMs: 15000, retries: 2 });
     }
     // --- animation clips (shared across types) ---
     for (const name of clipNames) {
-      loader.load('assets/zombies/fbx/anim/' + ZOMBIE_CLIPS[name], (fbxObj) => {
+      // v3.35: watchdog — same as the templates above.
+      loadWithTimeout(loader, 'assets/zombies/fbx/anim/' + ZOMBIE_CLIPS[name], (fbxObj) => {
         if (fbxObj.animations && fbxObj.animations.length > 0) {
           const clip = fbxObj.animations[0].clone();
           clip.name = name;
@@ -1264,11 +1372,11 @@ class ZombieManager {
         } else {
           console.warn('[Zombies] No animation in', ZOMBIE_CLIPS[name]);
         }
-        doneOne();
-      }, undefined, (err) => {
+        doneOne('c:' + name);
+      }, (err) => {
         console.error('[Zombies] Failed to load clip', ZOMBIE_CLIPS[name], err);
-        doneOne();
-      });
+        doneOne('c:' + name);
+      }, { timeoutMs: 15000, retries: 2 });
     }
   }
 

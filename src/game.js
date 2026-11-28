@@ -241,8 +241,64 @@ class OutbreakGame {
     const ring = document.getElementById('load-ring-fg');
     const pct = document.getElementById('load-pct');
     const tip = document.getElementById('load-tip');
+    const itemEl = document.getElementById('load-item');
     const startBtn = document.getElementById('load-start');
     if (!screen) { this.isPaused = false; return; }
+    let lastItem = '';
+    // v3.35 — loading label: the oldest still-pending item, so a stall
+    // reads as "LOADING: ZOMBIE WALKER" instead of only a frozen %.
+    // Leon first (the single biggest item), then his textures, then the
+    // oldest pending wave-1 item.
+    const currentLoadItem = () => {
+      const p = this.player, zm = this.zombieManager;
+      if (p && !p.isSurvivorLoaded) {
+        if (p._leonLoadFailed) return 'LEON — LOAD FAILED';
+        return 'LOADING: LEON — LEON_WELDED.GLB';
+      }
+      if (p && p.leonTexPending) {
+        const tex = p.leonTexPending();
+        if (tex) return 'LOADING: LEON TEXTURE — ' + tex.toUpperCase();
+      }
+      if (zm && zm.wave1PendingNames) {
+        const pending = zm.wave1PendingNames();
+        if (pending.length) return 'LOADING: ' + pending[0].toUpperCase();
+      }
+      return 'FINALIZING…';
+    };
+    // v3.35 MINIMUM-VIABLE-SET: a match needs Leon + at least one zombie
+    // type + the core locomotion/idle clips. A load set can complete
+    // with failures (a failed item still counts as done, so the loader
+    // never deadlocks) — so "everything settled" is not the same as
+    // "enough to play". The normal path requires Leon + a zombie type;
+    // the 90 s failsafe requires the full set (core clips included —
+    // at 90 s a missing core clip is a real failure, not slowness).
+    const minViableLoaded = () => {
+      const zm = this.zombieManager;
+      const leonOk = !!(this.player && this.player.isSurvivorLoaded);
+      const zombieOk = !!(zm && zm.templates && Object.keys(zm.templates).length >= 1);
+      const clipsOk = !!(this.player && this.player.actions &&
+        (this.player.actions['runFwd'] || this.player.actions['rifleRun']) &&
+        this.player.actions['idleAiming']);
+      return leonOk && zombieOk && clipsOk;
+    };
+    const coreAssetsLoaded = () => {
+      const zm = this.zombieManager;
+      return !!(this.player && this.player.isSurvivorLoaded) &&
+        !!(zm && zm.templates && Object.keys(zm.templates).length >= 1);
+    };
+    // v3.35 — connection-issue retry state: the loading screen stays up,
+    // the ring/bar freeze, and RETRY reloads the page for a fresh attempt
+    // (cached assets make the retry fast). Used instead of starting a
+    // degraded match when the minimum-viable set never arrives.
+    const showLoadError = () => {
+      this._loadingDone = true; // stops the rAF tick + the tip timer
+      const errEl = document.getElementById('load-error');
+      if (errEl) errEl.classList.remove('hidden');
+      const retryBtn = document.getElementById('load-retry');
+      if (retryBtn) retryBtn.addEventListener('click', () => location.reload());
+      if (tip) tip.textContent = 'CONNECTION ISSUE — SOME FILES DID NOT LOAD';
+      if (itemEl) itemEl.textContent = 'CHECK YOUR CONNECTION, THEN TAP RETRY';
+    };
     const RING_LEN = 326.7; // 2 * PI * 52
     const tips = ['SECTOR 04 — NIGHT PATROL', 'HORDE INBOUND — STAY SHARP', 'CHECK YOUR AMMO', 'THE DEAD DON\u2019T REST'];
     let tipIdx = 0;
@@ -290,10 +346,21 @@ class OutbreakGame {
       if (shown > target) shown = target;
       if (target - shown < 0.002) shown = target;
       setProgress(shown);
+      // v3.35: loading label — WHAT is stuck, not just a frozen %.
+      if (itemEl) {
+        const item = currentLoadItem();
+        if (item !== lastItem) { itemEl.textContent = item; lastItem = item; }
+      }
       // v3.22: the match AUTO-STARTS when the display reads 100% (no
       // second START tap — the menu START was the gesture). beginMatch
       // fires gameplayStart and kicks off the deferred loads.
       if (allLoaded() && shown >= 0.999) {
+        // v3.35: the wave-1 set can complete with every zombie template
+        // failed — a match with no zombies is not a match. Only start
+        // when Leon + at least one zombie type are in (core clips stream
+        // in after the match starts and are NOT gated here — gating them
+        // would false-positive on a slow clip).
+        if (!coreAssetsLoaded()) { showLoadError(); return; }
         setProgress(1);
         this._loadingDone = true;
         setTimeout(() => {
@@ -334,12 +401,20 @@ class OutbreakGame {
       if (allLoaded()) {
         this._loadingRush = true;
       } else if (failsafeCount >= 3) {
-        this._loadingDone = true;
-        setProgress(targetProgress());
-        if (tip) tip.textContent = 'ALL SYSTEMS READY';
-        // v3.26: same rotate gate as the normal path.
-        this._loadingReady = true;
-        this._maybeBeginMatch();
+        // v3.35: the failsafe must NOT start a broken match. Only force
+        // it when the minimum-viable set is in (Leon + a zombie type +
+        // core clips); otherwise the player gets the retry state, not a
+        // degraded match with no zombies or no Leon.
+        if (minViableLoaded()) {
+          this._loadingDone = true;
+          setProgress(targetProgress());
+          if (tip) tip.textContent = 'ALL SYSTEMS READY';
+          // v3.26: same rotate gate as the normal path.
+          this._loadingReady = true;
+          this._maybeBeginMatch();
+        } else {
+          showLoadError();
+        }
       } else {
         setTimeout(failsafe, 30000);
       }

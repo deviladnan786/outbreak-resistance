@@ -986,6 +986,17 @@ body.touch #touch-buttons {
 }
 @keyframes load-shimmer { to { left: 100%; } }
 .load-tip { margin-top: 14px; font-size: 11px; letter-spacing: 3px; color: rgba(232, 240, 242, 0.5); }
+/* v3.35: loading label — WHICH item is loading (the % alone hides a stall). */
+.load-item { margin-top: 8px; font-size: 11px; letter-spacing: 2px; color: rgba(232, 240, 242, 0.75); min-height: 14px; }
+/* v3.35: connection-issue retry state (shown by game.js when the
+   minimum-viable set never arrives — no .hidden rule is generic in this
+   stylesheet, so this one is specific). */
+#load-error.hidden { display: none; }
+#load-error { margin-top: 20px; padding: 16px 18px; border: 1px solid rgba(255, 120, 90, 0.55); border-radius: 8px; background: rgba(40, 12, 8, 0.55); }
+.load-error-title { font-size: 13px; letter-spacing: 3px; color: #ffb199; }
+.load-error-text { margin-top: 8px; font-size: 12px; line-height: 1.5; letter-spacing: 1px; color: rgba(232, 240, 242, 0.8); }
+.load-retry-btn { margin-top: 14px; padding: 10px 26px; font-size: 14px; letter-spacing: 3px; color: #111; background: #ffb199; border: none; border-radius: 6px; cursor: pointer; }
+.load-retry-btn:hover { background: #ffc4b3; }
 .load-start {
   margin-top: 28px; padding: 15px 38px; font-size: 17px; font-weight: 800;
   letter-spacing: 2px; color: #04120a; background: #39ff6a; border: none;

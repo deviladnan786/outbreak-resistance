@@ -24,6 +24,31 @@
  *   - Leaps into air, extends powerful flying side kick, lands gracefully
  */
 
+// v3.35 — natural ground speeds (m/s) of the locomotion clips, measured
+// from the stepped clip (probe_natural_speed_v335.json): the foot's
+// average BACKWARD speed during its relZ-decreasing (stance) phase.
+// The v3.34 diagnosis estimate (3.4 for run/sprint) was the foot's speed
+// averaged over a wider window and UNDERESTIMATES the stance speed, so
+// ts=0.71/1.71 still left the foot sliding backward ~0.6 / ~2.3 m/s.
+// Corrected: run ~4.4, walk ~1.9, sprint ~4.6, crouch ~2.0.
+// The 8-way variants of a gait share the gait's cycle, so one value
+// covers all directions. Used by _applyLocoTimeScale:
+// timeScale = moveSpeed / naturalSpeed.
+// NOTE: timeScale fixes the horizontal slide only. It does NOT fix the
+// foot's vertical float (min Y 0.19-0.26 m) — the Hips Y is stripped at
+// extraction, so the leg cannot reach the ground; that needs a
+// Hips-Y re-extraction (follow-up, not v3.35).
+const LOCO_NATURAL_SPEED = {
+  runFwd: 4.4, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
+  runFwdLeft: 4.4, runFwdRight: 4.4, runBwdLeft: 4.4, runBwdRight: 4.4,
+  walkFwd: 1.9, walkBwd: 1.9, walkLeft: 1.9, walkRight: 1.9,
+  walkFwdLeft: 1.9, walkFwdRight: 1.9, walkBwdLeft: 1.9, walkBwdRight: 1.9,
+  sprintFwd: 4.6, sprintBwd: 4.6, sprintLeft: 4.6, sprintRight: 4.6,
+  sprintFwdLeft: 4.6, sprintFwdRight: 4.6, sprintBwdLeft: 4.6, sprintBwdRight: 4.6,
+  crouchWalkFwd: 2.0, crouchWalkBwd: 2.0, crouchWalkLeft: 2.0, crouchWalkRight: 2.0,
+  crouchWalkFwdLeft: 2.0, crouchWalkFwdRight: 2.0, crouchWalkBwdLeft: 2.0, crouchWalkBwdRight: 2.0,
+};
+
 class PlayerOperator {
   constructor(scene, camera) {
     this.scene = scene;
@@ -877,7 +902,6 @@ class PlayerOperator {
       return;
     }
 
-    const fbxLoader = new THREE.FBXLoader();
     const gltfLoader = (typeof THREE.GLTFLoader !== 'undefined') ? new THREE.GLTFLoader() : null;
 
     // Load ultra-optimized WebP PBR textures (Reduced from 10.8 MB to only 878 KB!)
@@ -893,35 +917,63 @@ class PlayerOperator {
     });
     leonMaterial.skinning = true;
     const texLoader = new THREE.TextureLoader();
-    const loadLeonTex = (url, assign, attempt) => {
-      texLoader.load(
-        url,
-        (tex) => { assign(tex); leonMaterial.needsUpdate = true; },
-        undefined,
-        () => {
-          if (attempt < 3) {
-            console.warn(`[Player] Texture ${url} failed (try ${attempt}/3), retrying in ${2 * attempt}s`);
-            setTimeout(() => loadLeonTex(url, assign, attempt + 1), 2000 * attempt);
-          } else {
-            console.warn(`[Player] Texture ${url} failed after 3 tries — keeping fallback color`);
-          }
-        }
-      );
+    // v3.35 TEXTURE RESILIENCE: the v3.29 retry only fired on ERROR — a
+    // silent stall (the v3.34 orange-Leon bug: the diffuse stalled, the
+    // material stayed jacket-brown forever) never errored, so it never
+    // retried. Every texture load now goes through the watchdog
+    // (loadWithTimeout: 15 s per attempt, 3 attempts), and any texture
+    // still missing is re-attempted every 15 s for the rest of the
+    // session, so a stalled diffuse heals mid-match instead of leaving
+    // Leon permanently orange. (Leon materials/colours are NOT changed
+    // here — diagnosis proved they are correct as-is.)
+    const LEON_TEX = [
+      { key: 'diffuse', url: 'assets/leon_diffuse.webp', assign: (tex) => {
+        // v3.29 sRGB FIX: the old line `if (diffMap.colorSpace !== undefined)
+        // diffMap.colorSpace = THREE.SRGBColorSpace` is dead code in r128
+        // (Texture has no colorSpace until r152) — the diffuse was sampled
+        // as linear and rendered too dark. r128 API: texture.encoding.
+        tex.encoding = THREE.sRGBEncoding;
+        leonMaterial.map = tex;
+        leonMaterial.color.set(0xffffff);
+      } },
+      { key: 'normal', url: 'assets/leon_normal.webp', assign: (tex) => { leonMaterial.normalMap = tex; } },
+      { key: 'roughness', url: 'assets/leon_roughness.webp', assign: (tex) => { leonMaterial.roughnessMap = tex; } },
+      { key: 'metallic', url: 'assets/leon_metallic.webp', assign: (tex) => { leonMaterial.metalnessMap = tex; } },
+    ];
+    this._leonTexSpecs = LEON_TEX;
+    this._leonTexLoaded = {};
+    this._leonTexLoading = {};
+    const loadLeonTex = (spec) => {
+      if (this._leonTexLoaded[spec.key] || this._leonTexLoading[spec.key]) return;
+      this._leonTexLoading[spec.key] = true;
+      loadWithTimeout(texLoader, spec.url, (tex) => {
+        this._leonTexLoading[spec.key] = false;
+        if (this._leonTexLoaded[spec.key]) return; // a parallel attempt already assigned it
+        spec.assign(tex);
+        leonMaterial.needsUpdate = true;
+        this._leonTexLoaded[spec.key] = true;
+      }, (err) => {
+        this._leonTexLoading[spec.key] = false;
+        console.warn('[Player] Texture ' + spec.url + ' failed after retries — keeping fallback, will retry on the timer');
+      }, { timeoutMs: 15000, retries: 2 });
     };
-    // v3.29 sRGB FIX: the old line `if (diffMap.colorSpace !== undefined)
-    // diffMap.colorSpace = THREE.SRGBColorSpace` is dead code in r128
-    // (Texture has no colorSpace until r152) — the diffuse was sampled
-    // as linear and rendered too dark. r128 API: texture.encoding.
-    loadLeonTex('assets/leon_diffuse.webp', (tex) => {
-      tex.encoding = THREE.sRGBEncoding;
-      leonMaterial.map = tex;
-      leonMaterial.color.set(0xffffff);
-    }, 1);
-    loadLeonTex('assets/leon_normal.webp', (tex) => { leonMaterial.normalMap = tex; }, 1);
-    loadLeonTex('assets/leon_roughness.webp', (tex) => { leonMaterial.roughnessMap = tex; }, 1);
-    loadLeonTex('assets/leon_metallic.webp', (tex) => { leonMaterial.metalnessMap = tex; }, 1);
+    for (const spec of LEON_TEX) loadLeonTex(spec);
+    // Post-match retry: every 15 s, re-attempt any Leon texture still
+    // missing. Stops itself once all four are in. Cheap: a missing file
+    // 404s fast, a stalled one is cut off by the watchdog.
+    this._leonTexRetryTimer = setInterval(() => {
+      const specs = this._leonTexSpecs;
+      if (!specs) return;
+      const missing = specs.filter((s) => !this._leonTexLoaded[s.key]);
+      if (missing.length === 0) { clearInterval(this._leonTexRetryTimer); this._leonTexRetryTimer = null; return; }
+      for (const spec of missing) loadLeonTex(spec);
+    }, 15000);
 
     const setupLeonCharacter = (character) => {
+      // v3.35: a late GLB success (from an abandoned attempt) must not
+      // set the character up twice — the watchdog ignores it, but guard
+      // here too, cheap insurance.
+      if (this.isSurvivorLoaded) return;
       character.name = 'LeonSKennedy';
       character.scale.set(0.01, 0.01, 0.01);
       character.position.set(0, this.survivorBaseY, 0);
@@ -1001,31 +1053,38 @@ class PlayerOperator {
       console.log('[Player] Leon S. Kennedy Loaded & Activated (Optimized GLB + WebP Textures)!');
     };
 
-    // Load optimized GLB (3.5 MB instead of 13.8 MB FBX) with fallback to FBX
-    // v3.29 GLB RETRY: a single failed fetch (flaky mobile network) used
-    // to fall straight through to the FBX — retry the GLB 3x first
-    // (same 2s/4s pattern as the v3.27 anim-clip retry).
-    const tryLoadGlb = (attempt) => {
-      gltfLoader.load(
-        'assets/leon_welded.glb',
-        (gltf) => setupLeonCharacter(gltf.scene),
-        undefined,
-        (err) => {
-          if (attempt < 3) {
-            console.warn(`[Player] leon_welded.glb failed (try ${attempt}/3), retrying in ${2 * attempt}s:`, err);
-            setTimeout(() => tryLoadGlb(attempt + 1), 2000 * attempt);
-          } else {
-            console.warn('[Player] Could not load leon_welded.glb after 3 tries, falling back to leon.fbx:', err);
-            fbxLoader.load('assets/leon.fbx', setupLeonCharacter, undefined, (e) => console.error('[Player] Failed to load Leon:', e));
-          }
-        }
-      );
+    // v3.35 — GLB ONLY. The 13.8 MB leon.fbx fallback is REMOVED (user
+    // decision: the GLB is reliable, the fallback is dead weight; the
+    // file is kept as a backup outside the deploy tree). The GLB load
+    // goes through the watchdog (15 s per attempt, 3 attempts) so a
+    // silent stall times out + retries instead of freezing the %.
+    // On final failure Leon is marked FAILED — the v3.35 failsafe in
+    // game.js then shows the connection-issue retry state instead of
+    // starting a degraded match with the operator.
+    this._leonLoadFailed = false;
+    const onGlbFailed = (err) => {
+      console.error('[Player] Could not load leon_welded.glb after retries — Leon unavailable:', err);
+      this._leonLoadFailed = true;
     };
     if (gltfLoader) {
-      tryLoadGlb(1);
+      loadWithTimeout(gltfLoader, 'assets/leon_welded.glb',
+        (gltf) => setupLeonCharacter(gltf.scene),
+        onGlbFailed,
+        { timeoutMs: 15000, retries: 2 });
     } else {
-      fbxLoader.load('assets/leon.fbx', setupLeonCharacter, undefined, (e) => console.error('[Player] Failed to load Leon:', e));
+      console.error('[Player] GLTFLoader unavailable — Leon cannot load.');
+      this._leonLoadFailed = true;
     }
+  }
+
+  // v3.35 — loading-screen label: the first Leon texture still missing
+  // (e.g. 'diffuse'), or null when all four are in. The label shows it
+  // while Leon himself is loaded but his skin is still arriving.
+  leonTexPending() {
+    const specs = this._leonTexSpecs;
+    if (!specs || !this._leonTexLoaded) return null;
+    const missing = specs.find((s) => !this._leonTexLoaded[s.key]);
+    return missing ? missing.key : null;
   }
 
   // v3.22 — STUNT clips: never needed to start the match, so they
@@ -1172,12 +1231,12 @@ class PlayerOperator {
     // (locomotion, aim/shoot, reload, hit, death) and loads at match
     // start. fadeToAction falls back if a stunt clip is missing.
     const STUNT_ANIM_KEYS = new Set(['wallRunLeft', 'wallRunRight', 'wallFlip', 'flyingKick', 'jumpForward', 'jumpBackward']);
-    // v3.27 RETRY: a single failed fetch (flaky mobile network) used to
-    // leave the clip missing forever — no action, T-pose. Retry each clip
-    // up to 3 times; the watchdog pose covers the gap meanwhile.
-    const loadOneAnim = (key, path, attempt) => {
-      fbxLoader.load(
-        path,
+    // v3.35: watchdog — a stalled clip must time out + retry (15 s per
+    // attempt, 3 attempts), not hang forever. A missing clip is a
+    // T-pose / fallback risk (v3.27), so the retry matters here most.
+    // (Replaces the v3.27 error-only retry: a silent stall never errored.)
+    const loadOneAnim = (key, path) => {
+      loadWithTimeout(fbxLoader, path,
         (fbx) => {
           if (fbx.animations && fbx.animations.length > 0) {
             const clip = fbx.animations[0].clone();
@@ -1255,20 +1314,15 @@ class PlayerOperator {
             }
           }
         },
-        undefined,
         (err) => {
-          if (attempt < 3 && !this.actions[key]) {
-            console.warn(`[Player] Anim ${key} load failed (try ${attempt}/3), retrying in ${2 * attempt}s:`, err && err.message ? err.message : err);
-            setTimeout(() => loadOneAnim(key, path, attempt + 1), 2000 * attempt);
-          } else {
-            console.warn(`[Player] Failed to load anim ${key} from ${path} after 3 tries:`, err);
-          }
-        }
+          console.warn(`[Player] Failed to load anim ${key} from ${path} after retries:`, err);
+        },
+        { timeoutMs: 15000, retries: 2 }
       );
     };
     for (const [key, path] of Object.entries(animMap)) {
       if (deferredOnly ? !STUNT_ANIM_KEYS.has(key) : STUNT_ANIM_KEYS.has(key)) continue;
-      loadOneAnim(key, path, 1);
+      loadOneAnim(key, path);
     }
   }
 
@@ -1628,6 +1682,7 @@ class PlayerOperator {
           }
 
           this.fadeToAction(actionName, 0.15);
+          this._applyLocoTimeScale(); // v3.35: feet plant at this speed
         } else {
           // GTA V / UNCHARTED FREE-ROAM LOCOMOTION (Not Aiming):
           // Character body smoothly turns into WASD direction of travel and jogs forward naturally!
@@ -1641,6 +1696,7 @@ class PlayerOperator {
           }
 
           this.fadeToAction(actionName, 0.15);
+          this._applyLocoTimeScale(); // v3.35: feet plant at this speed
         }
       } else {
         // STATIONARY / IDLE MODE:
@@ -1689,6 +1745,30 @@ class PlayerOperator {
         this.survivorHandSocket.quaternion.copy(handWorldQuat.clone().invert().multiply(targetGunQuat));
       }
     }
+  }
+
+  // v3.35 — LOCOMOTION SPEED MATCHING. Each Mixamo locomotion clip has
+  // a NATURAL ground speed (the speed at which the feet plant instead of
+  // sliding): measured live by stepping the mixer and tracking the foot's
+  // backward speed during stance (probe_natural_speed_v335.json), and
+  // cross-checked against the v3.34 diagnosis (run 3.4 m/s live).
+  //   run* 3.4 m/s (plain W 2.4 -> 0.71x; firing strafe 2.4 -> 0.71x)
+  //   walk* 1.9 m/s (ADS walk 1.6 -> 0.84x)
+  //   sprint* 3.4 m/s (sprint 5.8 -> 1.71x; the clip is a 3.4 m/s sprint
+  //     played faster — the diagnosis inferred the same 1.7 m stride)
+  //   crouchWalk* 2.1 m/s (crouch 1.39 -> 0.66x)
+  // timeScale = moveSpeed / naturalSpeed. Applied every frame while
+  // moving (fadeToAction resets it to 1 on action change, so it must be
+  // re-applied). Only locomotion clips are scaled — combat/idle/hit
+  // clips keep their authored rate. Move speeds are NOT changed.
+  _applyLocoTimeScale() {
+    const natural = LOCO_NATURAL_SPEED[this.currentActionName];
+    if (!natural) return;
+    const action = this.actions && this.actions[this.currentActionName];
+    if (!action) return;
+    const speed = this._moveSpeed || this.walkSpeed;
+    const ts = THREE.MathUtils.clamp(speed / natural, 0.3, 2.5);
+    action.setEffectiveTimeScale(ts);
   }
 
   // v3.28: desired WORLD orientation for the rifle while it is in HAND.
@@ -2041,9 +2121,19 @@ class PlayerOperator {
     const L2 = W.distanceTo(E);
     if (L1 < 1e-4 || L2 < 1e-4) return;
     // Clamp the target into the arm's reach annulus.
+    // v3.35 SPRINT ARM CAP: in sprint the marker sits beyond the arm's
+    // reach (shoulder→marker 0.59–0.65 m vs 0.513 m max reach), so the
+    // unclamped IK locks the elbow dead straight (7° at 3/5 phases) and
+    // the arm reads as forcibly dragged onto the gun (v3.34 playtest).
+    // Cap the reach at 90% while sprinting (not aiming/firing) so the
+    // elbow keeps a natural ~50° bend; the hand then sits ~13–19 cm
+    // short of the marker — a natural arm beats a perfect hand (the
+    // accepted trade-off). ADS/firing keep full reach: their markers
+    // are in reach, and the v3.33 firing numbers must not move.
     const toT = T.clone().sub(S);
     let d = toT.length();
-    const maxD = L1 + L2 - 0.001, minD = Math.abs(L1 - L2) + 0.001;
+    const sprintCap = (this.isSprinting && !this.isAiming && !(input && input.mouseLeftHeld)) ? 0.90 : 1.0;
+    const maxD = (L1 + L2) * sprintCap - 0.001, minD = Math.abs(L1 - L2) + 0.001;
     if (d > maxD) { toT.multiplyScalar(maxD / d); d = maxD; }
     else if (d < minD) { toT.multiplyScalar(minD / d); d = minD; }
     const Tc = S.clone().add(toT);
@@ -3000,6 +3090,10 @@ class PlayerOperator {
       if (this.isCrouching) speed = this.walkSpeed * 0.58;
       else if (this.isSprinting) speed = this.sprintSpeed;
       else if (this.isAiming) speed = this.adsSpeed;
+      // v3.35: remember the ground speed for the locomotion timeScale
+      // (see _applyLocoTimeScale) — the clip must play at the speed the
+      // body actually moves, or the feet slide.
+      this._moveSpeed = speed;
       targetVelX = moveDir.x * speed;
       targetVelZ = moveDir.z * speed;
     }
