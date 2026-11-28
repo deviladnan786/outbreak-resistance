@@ -111,26 +111,22 @@ class PlayerOperator {
     this.holsterAction = 'HOLSTER'; // 'HOLSTER' (to back) or 'DRAW' (to hand)
     this.holsterSwapped = false;
     this._gunHandBlend = 0; // v3.28: 0 = face-aligned barrel, 1 = clip hand-line
+    this._gunYawBlend = 0; // v3.34: 0 = face-aligned barrel, 1 = yaw-only hand line (sprint)
+    this._gunYawQuat = null; // v3.34: last yaw-only target quat (held while the blend decays)
     // v3.29 release-twist guard: blend back to the hand line ONLY when
     // the active clip is a valid two-handed grip clip that has been
     // playing long enough, and not during/just after a hit reaction.
     this._gunClipAge = 0; // seconds since the current action started
     this._gunPostHitT = 0; // face-aligned hold after a hit reaction ends
-    // v3.29 left-hand pin: the override drives the left arm this frame
-    // (sprint / ADS) so the gun stays face-aligned while the hand grips.
-    this._lhPinActive = false;
-    // v3.29 pin poses: [LSh.x, LSh.y, LSh.z, LEl.x, LEl.y, LEl.z] —
-    // seeded from the RUN clip's natural two-hand grip pose
-    // (probe_lh_sweep_v329: LSh [1.7, -0.28, -1.26], LEl [2.06, 0, 1.34],
-    // LH->handguard 0.148 m) and refined by coordinate descent
-    // (probe_lh_pin_refine_v329 + sprint top-up). Measured:
-    // ADS idle 0.067 m, ADS walk 0.121 m, sprint 0.21-0.33 m across the
-    // cycle (v3.28 sprint was 0.56-0.66 m one-handed). The sprint residual
-    // is torso-bob phase variance a static pose cannot track; more
-    // across-body swing was tested and made it WORSE. Shoulder X tracks
-    // aimPitch in the method.
-    this._LH_PIN_SPRINT = [1.62, -0.28, -1.11, 2.06, 0, 1.19];
-    this._LH_PIN_ADS = [1.47, -0.28, -1.03, 2.14, 0, 1.34];
+    // v3.30 left-hand IK: closed-loop two-bone IK drives the left arm
+    // onto the handguard every frame (sprint / ADS) so the gun stays
+    // face-aligned while the hand grips. The v3.29 fixed-angle pin
+    // could not track the bobbing gun (sprint LH gap 0.21-0.40 m,
+    // probe probe_sprint_lh_ik.json) — the IK solves shoulder+elbow
+    // from the live grip-marker position, so any gun model works by
+    // moving its marker (see _lhGripMarker, next to tpRifle).
+    this._lhPinActive = false; // kept name: the gun solver reads it
+    this._lhIkWeight = 0; // 0 = clip pose, 1 = full IK; ramps at 5/s
 
     // Combat & Stunts System
     this.timeScale = 1.0;
@@ -803,6 +799,23 @@ class PlayerOperator {
 
     // Build Detailed 3D M4A1 Tactical Carbine & Socket in Hand
     this.tpRifle = this.createDetailedM4A1(false);
+    // v3.30 FRONT-GRIP MARKER: the single source of truth for where the
+    // left palm goes. Gun-local (0, 0.09, 0.30): z = rearmost handguard
+    // (tube spans z 0.28-0.60; v3.30 used the centre 0.44, but the
+    // marker then sat 0.59-0.65 m from the left shoulder during sprint
+    // — beyond the arm's 0.513 m reach, so the IK could not close the
+    // gap). y = just under the handguard's bottom face (handguard
+    // centre y 0.14, half-height 0.036) so the wrist sits below the
+    // tube and the palm wraps up around it. LH->tube reads ~0.032 m
+    // at the marker (target band 0.02-0.05 m, probe
+    // probe_sprint_lh_ik.json).
+    // SWAPPING GUN MODELS: move this marker to the new model's
+    // handguard (same idea — just under its bottom face, rear end);
+    // the IK puts the left hand on the new gun with no other change.
+    this._lhGripMarker = new THREE.Object3D();
+    this._lhGripMarker.name = 'LeftGripMarker';
+    this._lhGripMarker.position.set(0, 0.09, 0.30);
+    this.tpRifle.add(this._lhGripMarker);
     this.setWeaponLocation('HAND');
 
     this.mesh.add(this.operatorGroup);
@@ -1030,14 +1043,18 @@ class PlayerOperator {
       crouchIdleAim: 'assets/Rifle 8-Way Locomotion Pack/idle crouching aiming.fbx',
 
       // 8-Way Run (Combat Jog / Free-roam Run):
-      runFwd: 'assets/Rifle 8-Way Locomotion Pack/run forward.fbx',
-      runBwd: 'assets/Rifle 8-Way Locomotion Pack/run backward.fbx',
-      runLeft: 'assets/Rifle 8-Way Locomotion Pack/run left.fbx',
-      runRight: 'assets/Rifle 8-Way Locomotion Pack/run right.fbx',
-      runFwdLeft: 'assets/Rifle 8-Way Locomotion Pack/run forward left.fbx',
-      runFwdRight: 'assets/Rifle 8-Way Locomotion Pack/run forward right.fbx',
-      runBwdLeft: 'assets/Rifle 8-Way Locomotion Pack/run backward left.fbx',
-      runBwdRight: 'assets/Rifle 8-Way Locomotion Pack/run backward right.fbx',
+      // v3.32: re-extracted for Leonard from the Rifle 8-Way Locomotion
+      // Pack (assets/Rifle Run/) — replaces the original pack files,
+      // which were downloads for a different character. Same motion,
+      // namespace-stripped + Hips location stripped at extraction.
+      runFwd: 'assets/Rifle Run/run forward.fbx',
+      runBwd: 'assets/Rifle Run/run backward.fbx',
+      runLeft: 'assets/Rifle Run/run left.fbx',
+      runRight: 'assets/Rifle Run/run right.fbx',
+      runFwdLeft: 'assets/Rifle Run/run forward left.fbx',
+      runFwdRight: 'assets/Rifle Run/run forward right.fbx',
+      runBwdLeft: 'assets/Rifle Run/run backward left.fbx',
+      runBwdRight: 'assets/Rifle Run/run backward right.fbx',
 
       // 8-Way Walk (ADS Strafe / Tactical Walk):
       walkFwd: 'assets/Rifle 8-Way Locomotion Pack/walk forward.fbx',
@@ -1201,7 +1218,11 @@ class PlayerOperator {
             // root and twist the whole character).
             // v3.29: the Combat Pack clips carry the same extra bones
             // (full finger sets, HeadTop_End, Toe_End) — filter them too.
-            const boneFilterKeys = new Set([...hitClipKeys, 'punchJab', 'punchCross', 'punchHook', 'kickFront', 'kickRoundhouse']);
+            // v3.32: the Rifle Run extracts carry the same extra bones
+            // (520 fcurves, all-bones bake) — filter them too, or the
+            // unbound tracks bind to the mixer root and twist the body.
+            const boneFilterKeys = new Set([...hitClipKeys, 'punchJab', 'punchCross', 'punchHook', 'kickFront', 'kickRoundhouse',
+              'runFwd', 'runBwd', 'runLeft', 'runRight', 'runFwdLeft', 'runFwdRight', 'runBwdLeft', 'runBwdRight']);
             if (boneFilterKeys.has(key)) {
               clip.tracks = clip.tracks.filter((t) => {
                 const dot = t.name.lastIndexOf('.');
@@ -1401,10 +1422,11 @@ class PlayerOperator {
         this.performMeleeAttack();
       }
     }
-    // v3.29 left-hand pin (sprint / ADS) — drives the left arm onto the
-    // handguard; runs after the mixer so it wins the frame. Skipped
-    // while a punch/kick/holster/hit owns the arms (see _applyLeftHandPin).
-    this._applyLeftHandPin(input, aimPitch);
+    // v3.30 left-hand IK (sprint / ADS; v3.33 also firing) — closed-loop
+    // two-bone solve drives the left palm onto the front-grip marker;
+    // runs after the mixer so it wins the frame. Skipped while a
+    // punch/kick/holster/hit owns the arms (see _applyLeftHandIK).
+    this._applyLeftHandIK(delta, input);
 
     // v3.27 PUNCH SEQUENCE CHAIN (armed-E): HOLSTER -> PUNCH -> DRAW.
     // Each phase starts when the previous one ends (timers above); the
@@ -1702,15 +1724,19 @@ class PlayerOperator {
     if (aimPitch) {
       faceQuat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -aimPitch));
     }
+    // v3.34: grip->left-hand geometry is shared by the full hand line
+    // (below) and the sprint yaw-only line — hoisted so both can read it.
     let handQuat = null;
+    let gripLHDist = 0, gripLHDir = null, gripLHFacing = null;
     if (this.tpRifle && this.survivorLeftHand) {
       const gripW = this.tpRifle.getWorldPosition(new THREE.Vector3());
       const lhW = this.survivorLeftHand.getWorldPosition(new THREE.Vector3());
       const toLH = new THREE.Vector3().subVectors(lhW, gripW);
       const dist = toLH.length();
-      const dir = toLH.normalize();
+      const dir = dist > 1e-6 ? toLH.clone().normalize() : null;
       const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
-      if (dist > 0.20 && dist < 0.55 && dir.dot(facing) > 0.25) {
+      gripLHDist = dist; gripLHDir = dir; gripLHFacing = facing;
+      if (dir && dist > 0.20 && dist < 0.55 && dir.dot(facing) > 0.25) {
         const up = new THREE.Vector3(0, 1, 0);
         let x = new THREE.Vector3().crossVectors(up, dir);
         if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
@@ -1724,8 +1750,18 @@ class PlayerOperator {
     // long enough to settle out of its crossfade — NOT the frozen end
     // frame of rifleFire, NOT a hit reaction, NOT a strike/stunt clip.
     // The geometry trust check above is the second gate, not the first.
-    // While the left-hand pin is active (sprint / ADS) the barrel stays
-    // face-aligned and the pin holds the hand on the gun instead.
+    // While the left-hand IK is active (sprint / ADS / firing) the barrel
+    // stays face-aligned and the IK holds the hand on the gun instead.
+    // v3.31 NOTE: letting the barrel follow the hand line during
+    // sprint was tried and REVERTED — it regressed (sprint gap mean
+    // 0.057 -> 0.109 m, max 0.097 -> 0.226 m; gun pitched up ~30 deg
+    // and swung 46.7 deg across the transition). Root cause: the
+    // IK hand is reach-limited, so it floats between the shoulder and
+    // the marker instead of sitting ON the barrel — pointing the
+    // barrel at a floating hand feeds back and pitches the gun up
+    // (the marker sits 0.09 above the grip, so the hand line alone
+    // tilts the barrel ~17 deg). The hand line is only valid when
+    // the hand is actually on the gun (run/walk/idle clips).
     const _cn = this.currentActionName || '';
     const _clipOK = _cn === 'idleAiming' || _cn === 'rifleIdle' || _cn === 'idle' ||
       _cn === 'rifleRun' || _cn === 'rifleWalk' ||
@@ -1737,9 +1773,53 @@ class PlayerOperator {
     const step = delta > 0 ? delta / 0.22 : 1;
     this._gunHandBlend = THREE.MathUtils.clamp(
       this._gunHandBlend + THREE.MathUtils.clamp(target - this._gunHandBlend, -step, step), 0, 1);
-    if (!handQuat || this._gunHandBlend <= 0) return faceQuat;
-    if (this._gunHandBlend >= 1) return handQuat;
-    return faceQuat.clone().slerp(handQuat, this._gunHandBlend);
+    // v3.34 YAW-ONLY HAND LINE — SPRINT ONLY. The full hand line was
+    // tried in v3.31 and REVERTED (see note above): pointing the barrel
+    // at the reach-limited floating hand pitched the gun ~30 deg up and
+    // swung it 46.7 deg. This variant keeps ONLY the yaw component of
+    // the grip->hand direction: the barrel yaws diagonally across the
+    // body (the run/walk diagonal, bringing the handguard toward the
+    // left hand) while its PITCH stays exactly face-aligned — the yaw
+    // is a world-Y rotation premultiplied onto faceQuat, which cannot
+    // change pitch by construction. The IK hand floats 0.177-0.199 m
+    // from the grip in sprint (probe_sprint_gates_v331.json), just
+    // under the full hand line's 0.20 m trust floor — the yaw of that
+    // vector is still well-defined (the hand is distinctly left of the
+    // grip), so the yaw path uses a 0.12 m floor. _lhPinActive is
+    // REQUIRED here (it implies sprinting + gun in HAND + Leon loaded
+    // + no pose owner, since pose owners snap it off in
+    // _applyLeftHandIK, which runs earlier in this same function).
+    // Blend is separate (_gunYawBlend, same 0.22 s rate) so sprint
+    // start/stop ramps smoothly with no snap; the last yaw quat is
+    // held while the blend decays so a one-frame gate miss cannot
+    // flicker the gun.
+    let yawQuat = null;
+    const _isSprintClip = _cn.indexOf('sprint') === 0;
+    if (gripLHDir && gripLHFacing && this._lhPinActive && this.isSprinting && _isSprintClip &&
+        gripLHDist > 0.12 && gripLHDist < 0.55 && gripLHDir.dot(gripLHFacing) > 0.25 &&
+        this._gunClipAge > 0.25 && this._gunPostHitT <= 0 &&
+        !isAiming && !this.isAiming && !isFiring) {
+      const yawDir = Math.atan2(gripLHDir.x, gripLHDir.z);
+      const yawFace = Math.atan2(gripLHFacing.x, gripLHFacing.z);
+      let dYaw = yawDir - yawFace;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      dYaw = THREE.MathUtils.clamp(dYaw, -0.6, 0.6);
+      yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dYaw).multiply(faceQuat);
+    }
+    if (yawQuat) this._gunYawQuat = yawQuat;
+    const yawTarget = yawQuat ? 1 : 0;
+    const yawStep = delta > 0 ? delta / 0.22 : 1;
+    this._gunYawBlend = THREE.MathUtils.clamp(
+      this._gunYawBlend + THREE.MathUtils.clamp(yawTarget - this._gunYawBlend, -yawStep, yawStep), 0, 1);
+    let out = faceQuat;
+    if (handQuat && this._gunHandBlend > 0) {
+      out = this._gunHandBlend >= 1 ? handQuat : faceQuat.clone().slerp(handQuat, this._gunHandBlend);
+    }
+    if (this._gunYawQuat && this._gunYawBlend > 0) {
+      out = this._gunYawBlend >= 1 ? this._gunYawQuat.clone() : out.clone().slerp(this._gunYawQuat, this._gunYawBlend);
+    }
+    return out;
   }
 
   // v3.20 SURVIVOR HOLSTER: animateHolster() drives the OPERATOR's hidden
@@ -1903,36 +1983,104 @@ class PlayerOperator {
     if (REl) REl.rotation.set(1.95, 0.20, 0);
   }
 
-  // v3.29 LEFT-HAND PIN: during sprint and ADS the Mixamo clips leave
+  // v3.30 LEFT-HAND IK: during sprint and ADS the Mixamo clips leave
   // the left hand off the gun (sprintFwd is one-handed by design — the
   // arm pumps at the side; ADS floats 20-25 cm because the barrel must
-  // stay on the crosshair). Pin the left arm onto the handguard with
-  // fixed shoulder/elbow values (probe-tuned, see _LH_PIN_SPRINT /
-  // _LH_PIN_ADS) + aimPitch tracking on shoulder X so the hand follows
-  // the gun's pitch. Runs after mixer.update() so it wins the frame.
-  // The gun solver stays face-aligned while the pin is active (it reads
-  // _lhPinActive) — the pin moves the HAND to the gun, not the gun to
-  // the hand. Skipped while a punch/kick/holster/hit/stunt owns the
-  // arms, and whenever the gun is not in HAND.
-  _applyLeftHandPin(input, aimPitch) {
-    this._lhPinActive = false;
-    if (!this.isSurvivorLoaded || this.weaponLocation !== 'HAND') return;
-    if (this.isPunching || this.isKicking || this.isHolstering || this.isDropkicking ||
-        this.isRolling || this.isWallRunning || this.isWallBackflipping || this.isShootdodging) return;
-    if (this._hitReactT > 0 || this.isDead || this.isDying) return;
-    const pinAiming = Boolean(input && input.mouseRightHeld) || this.isAiming;
-    const pinSprint = Boolean(this.isSprinting);
-    if (!pinAiming && !pinSprint) return;
-    const LSh = this.survivorLeftShoulder, LEl = this.survivorLeftForeArm;
-    if (!LSh || !LEl) return;
-    // Shoulder X: 0.3 = arm up, 1.86 = forward, 3.3 = down (measured
-    // v3.27). The gun pitches with aimPitch (face quat R_x(-aimPitch)),
-    // so the shoulder swings the same amount and the hand tracks the
-    // handguard up/down: looking down (aimPitch < 0) raises X.
-    const pose = pinSprint ? this._LH_PIN_SPRINT : this._LH_PIN_ADS;
-    LSh.rotation.set(pose[0] - (aimPitch || 0), pose[1], pose[2]);
-    LEl.rotation.set(pose[3], pose[4], pose[5] !== undefined ? pose[5] : 0);
-    this._lhPinActive = true;
+  // stay on the crosshair). The v3.29 fixed-angle pin could not track
+  // the bobbing gun (sprint gap 0.21-0.40 m across the cycle, probe
+  // probe_sprint_lh_ik.json). This solves the left arm in closed loop
+  // every frame: two-bone IK (law of cosines) on LeftArm + LeftForeArm
+  // so the left palm lands on the front-grip marker (_lhGripMarker, a
+  // child of tpRifle). The elbow keeps the clip's bend side (pole from
+  // the live elbow), so the arm never flips. Runs after mixer.update()
+  // so it wins the frame. The gun solver stays face-aligned while the
+  // IK is active (it reads _lhPinActive) — the IK moves the HAND to
+  // the gun, not the gun to the hand. Skipped while a punch/kick/
+  // holster/hit/stunt owns the arms, and whenever the gun is not in
+  // HAND. _lhIkWeight ramps 0<->1 at 5/s so the arm blends on/off
+  // instead of snapping; a pose-owner snaps the weight to 0 at once.
+  _applyLeftHandIK(delta, input) {
+    // Hard pose-owners snap the IK off at once (their override owns the
+    // arms this frame); otherwise the weight decays smoothly and the
+    // arm eases back to the clip pose.
+    const poseOwned = this.isPunching || this.isKicking || this.isHolstering || this.isDropkicking ||
+      this.isRolling || this.isWallRunning || this.isWallBackflipping || this.isShootdodging ||
+      this._hitReactT > 0 || this.isDead || this.isDying;
+    if (!this.isSurvivorLoaded || this.weaponLocation !== 'HAND' || poseOwned) {
+      this._lhPinActive = false;
+      this._lhIkWeight = 0;
+      return;
+    }
+    // v3.33: IK also engages while FIRING (mouseLeftHeld) — firing-strafe
+    // had the same face-aligned-vs-diagonal gap as ADS-walk (LH 0.14-0.29 m,
+    // probe_strafe_clean_v332.json). The IK moves ONLY the left arm onto
+    // the marker; the gun solver keeps the barrel face-aligned while the
+    // IK is active (it reads _lhPinActive), so the barrel NEVER follows
+    // the hand — the v3.31 hand-line regression (gun pitched up ~30 deg)
+    // cannot recur through this path.
+    const wantIk = Boolean(input && input.mouseRightHeld) || this.isAiming || Boolean(this.isSprinting) ||
+      Boolean(input && input.mouseLeftHeld);
+    this._lhPinActive = wantIk;
+    const rate = 5;
+    this._lhIkWeight = THREE.MathUtils.clamp(
+      this._lhIkWeight + THREE.MathUtils.clamp((wantIk ? 1 : 0) - this._lhIkWeight, -(delta || 0) * rate, (delta || 0) * rate), 0, 1);
+    if (this._lhIkWeight <= 0) return;
+    const LArm = this.survivorLeftArm, LFore = this.survivorLeftForeArm;
+    const LHand = this.survivorLeftHand, LSh = this.survivorLeftShoulder;
+    if (!LArm || !LFore || !LHand || !LSh || !this._lhGripMarker) return;
+    // Fresh world matrices: the mixer + spine dampening already ran
+    // this frame, but the gun socket quat is one frame old here (the
+    // gun solver runs later in updateSurvivorKinematics) — the marker
+    // lags ~1 frame, which the closed loop absorbs.
+    this.survivorModel.updateMatrixWorld(true);
+    const S = LArm.getWorldPosition(new THREE.Vector3());
+    const E = LFore.getWorldPosition(new THREE.Vector3());
+    const W = LHand.getWorldPosition(new THREE.Vector3());
+    const T = this._lhGripMarker.getWorldPosition(new THREE.Vector3());
+    const L1 = E.distanceTo(S);
+    const L2 = W.distanceTo(E);
+    if (L1 < 1e-4 || L2 < 1e-4) return;
+    // Clamp the target into the arm's reach annulus.
+    const toT = T.clone().sub(S);
+    let d = toT.length();
+    const maxD = L1 + L2 - 0.001, minD = Math.abs(L1 - L2) + 0.001;
+    if (d > maxD) { toT.multiplyScalar(maxD / d); d = maxD; }
+    else if (d < minD) { toT.multiplyScalar(minD / d); d = minD; }
+    const Tc = S.clone().add(toT);
+    const n = toT.clone().normalize();
+    // Pole: the elbow stays on the same side the clip bends it.
+    const eDir = E.clone().sub(S);
+    let pole = eDir.clone().addScaledVector(n, -eDir.dot(n));
+    if (pole.lengthSq() < 1e-6) {
+      pole = new THREE.Vector3(0, -1, 0).addScaledVector(n, n.y);
+      if (pole.lengthSq() < 1e-6) pole = new THREE.Vector3(1, 0, 0).addScaledVector(n, -n.x);
+    }
+    pole.normalize();
+    const cosA = THREE.MathUtils.clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    const E2 = S.clone().addScaledVector(n, L1 * cosA).addScaledVector(pole, L1 * sinA);
+    // Upper arm: rotate (E-S) onto (E2-S).
+    const u = eDir.clone().normalize();
+    const u2 = E2.clone().sub(S).normalize();
+    const qU = new THREE.Quaternion().setFromUnitVectors(u, u2);
+    const qArmWorld = LArm.getWorldQuaternion(new THREE.Quaternion());
+    const qArmWorldNew = qU.clone().multiply(qArmWorld);
+    // Forearm: after the upper-arm rotation its direction is qU * f;
+    // rotate that onto (Tc-E2).
+    const f = W.clone().sub(E).normalize();
+    const fAfter = f.clone().applyQuaternion(qU);
+    const f2 = Tc.clone().sub(E2).normalize();
+    const qF = new THREE.Quaternion().setFromUnitVectors(fAfter, f2);
+    const qForeWorld = LFore.getWorldQuaternion(new THREE.Quaternion());
+    const qForeWorldNew = qF.clone().multiply(qU).multiply(qForeWorld);
+    // World -> local (LeftArm's parent is LeftShoulder; LeftForeArm's
+    // parent is LeftArm, whose world quat is now qArmWorldNew).
+    const qShWorld = LSh.getWorldQuaternion(new THREE.Quaternion());
+    const qArmLocal = qShWorld.clone().invert().multiply(qArmWorldNew);
+    const qForeLocal = qArmWorldNew.clone().invert().multiply(qForeWorldNew);
+    // Blend: slerp the clip pose toward the IK pose by the weight.
+    LArm.quaternion.slerp(qArmLocal, this._lhIkWeight);
+    LFore.quaternion.slerp(qForeLocal, this._lhIkWeight);
   }
 
   // v3.27 T-POSE FALLBACK: no mixer action is running (Leon's FBX clips
