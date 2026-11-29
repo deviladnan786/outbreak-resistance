@@ -2315,8 +2315,17 @@ class PlayerOperator {
     // IK is active (it reads _lhPinActive), so the barrel NEVER follows
     // the hand — the v3.31 hand-line regression (gun pitched up ~30 deg)
     // cannot recur through this path.
+    // v3.41: IK also engages in plain-W locomotion (runFwd, the walk
+    // clip). The hand-line solver re-aims the barrel at the wrist every
+    // frame, so in plain W the wrist floated a constant 8.8 cm off the
+    // handguard centreline and NO clip pose could close it (v3.41
+    // measurement, 8-pose invariance test). The IK pins the wrist to
+    // the marker instead — same as ADS/sprint/firing already do. The
+    // barrel goes face-aligned in plain W (it reads _lhPinActive), so
+    // it stops bobbing with the gait and the arm flexes instead.
+    const plainWalkIk = this.currentActionName === 'runFwd' && this.isMoving;
     const wantIk = Boolean(input && input.mouseRightHeld) || this.isAiming || Boolean(this.isSprinting) ||
-      Boolean(input && input.mouseLeftHeld);
+      Boolean(input && input.mouseLeftHeld) || plainWalkIk;
     this._lhPinActive = wantIk;
     const rate = 5;
     this._lhIkWeight = THREE.MathUtils.clamp(
@@ -2337,7 +2346,9 @@ class PlayerOperator {
     // the marker is correct the moment the IK engages.
     const firingLock = Boolean(input && input.mouseLeftHeld) &&
       (this.currentActionName === 'runFwd' || this.currentActionName === 'runFwdLeft' || this.currentActionName === 'runBwdRight');
-    this._lhGripMarker.position.z = ((this.isAiming && this.isMoving) || firingLock) ? 0.30 : 0.45;
+    // v3.41: plain-W runFwd joins the 0.30 set — 0.45 locks the elbow in
+    // the walk clip, same as ADS-walk (v3.36 note).
+    this._lhGripMarker.position.z = ((this.isAiming && this.isMoving) || firingLock || this.currentActionName === 'runFwd') ? 0.30 : 0.45;
     // Fresh world matrices: the mixer + spine dampening already ran
     // this frame, but the gun socket quat is one frame old here (the
     // gun solver runs later in updateSurvivorKinematics) — the marker

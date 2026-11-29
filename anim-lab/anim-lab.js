@@ -1,6 +1,6 @@
-/* Animation Lab — OUTBREAK: RESISTANCE v3.40
+/* Animation Lab — OUTBREAK: RESISTANCE v3.41
  * Standalone clip inspector: Leon + the game's M4A1, same loader / gun /
- * solver as the game (player.js v3.40). NO game files are touched.
+ * solver as the game (player.js v3.41). NO game files are touched.
  * Paths are relative to anim-lab/ so the page works from the repo root on
  * GitHub Pages / Netlify / Vercel. No build step.
  *
@@ -20,7 +20,7 @@
  *   other .position tracks stripped — same as loadMixamoFBXAnimations.
  * - Per frame, after mixer.update(): spine sway damped x0.35, run head
  *   damp +28 deg yaw / -7 deg pitch lift (runFwd only, 5/s ramp), left-hand IK onto the front-grip
- *   marker (aiming / sprinting / firing only, 0.90 sprint reach cap,
+ *   marker (aiming / sprinting / firing / plain-W walk, 0.90 sprint reach cap,
  *   5/s weight ramp), then the gun socket quaternion from the hand-line
  *   solver (sprint: yaw-only branch) — same as updateSurvivorKinematics
  *   + _applyLeftHandIK + _computeGunTargetQuat.
@@ -29,9 +29,10 @@
  *   = aiming idle, walkFwd / walkAiming = aiming + moving (ADS walk),
  *   walkFiring = firing + moving (selecting it auto-arms the Firing
  *   checkbox; leaving it disarms again — uncheck after selecting to see
- *   the raw clip), everything else = plain locomotion (no IK); the Firing
- *   checkbox stands in for mouseLeftHeld. Plain walk/run therefore get
- *   IK weight 0, like the game. The +28 deg yaw / -7 deg pitch head damp
+ *   the raw clip), runFwd = plain-W walk (IK onto the marker at z 0.30,
+ *   v3.41); everything else = plain locomotion (no IK); the Firing
+ *   checkbox stands in for mouseLeftHeld. The other plain walk/run clips
+ *   therefore get IK weight 0, like the game. The +28 deg yaw / -7 deg pitch head damp
  *   stays runFwd only — the new walk clips show their TRUE pose.
  */
 'use strict';
@@ -41,7 +42,7 @@ var CLIPS = [
   /* v3.39: runFwd IS the game's W — the 31f walk forward.fbx (measured
    * natural 2.06 m/s, Blender palm retarget, -0.082 m Hips-Y shift).
    * The old 23f retargeted run stays as its own entry below. */
-  { key: 'runFwd',      label: 'Walk — W (walk forward 31f, v3.40)', file: '../assets/Rifle 8-Way Locomotion Pack/walk forward.fbx', hipsY: true, filter: true },
+  { key: 'runFwd',      label: 'Walk — W (walk forward 31f, v3.41)', file: '../assets/Rifle 8-Way Locomotion Pack/walk forward.fbx', hipsY: true, filter: true },
   { key: 'runOld23f',   label: 'Run — old 23f retargeted (v3.38)',        file: '../assets/Rifle Run Aimed/run rifle aimed retargeted.fbx', hipsY: true,  filter: true },
   { key: 'runOld16f',   label: 'Run — old 16f (v3.37)',             file: '../assets/Rifle Run/run forward.fbx',                    hipsY: true,  filter: true },
   { key: 'sprintFwd',   label: 'Sprint — 21f Rifle Down',           file: '../assets/Rifle Run Down/run rifle down.fbx',            hipsY: true,  filter: true },
@@ -615,8 +616,10 @@ function applyLeftHandIK(delta) {
   var input = st.input;
   /* IK toggle OFF = game with no aiming/sprinting/firing: weight ramps
    * back to 0 at 5/s and the arm eases back to the clip's raw pose. */
+  /* v3.41: plain-W runFwd joins the IK set, mirrors player.js — the
+   * lab's runFwd IS the game's W (walk forward 31f). */
   var wantIk = lab.ikEnabled && (Boolean(input && input.mouseRightHeld) || st.isAiming ||
-    Boolean(st.isSprinting) || Boolean(input && input.mouseLeftHeld));
+    Boolean(st.isSprinting) || Boolean(input && input.mouseLeftHeld) || lab.currentClip === 'runFwd');
   lab.lhPinActive = wantIk;
   var rate = 5;
   lab.lhIkWeight = THREE.MathUtils.clamp(
@@ -640,7 +643,8 @@ function applyLeftHandIK(delta) {
   var firingLock = Boolean(input && input.mouseLeftHeld) &&
     (lab.currentClip === 'runFwd' || lab.currentClip === 'runFwdLeft' || lab.currentClip === 'runBwdRight' ||
      lab.currentClip === 'walkFiring');
-  lab.lhGripMarker.position.z = ((st.isAiming && st.isMoving) || firingLock) ? 0.30 : 0.45;
+  /* v3.41: plain-W runFwd joins the 0.30 set, mirrors player.js. */
+  lab.lhGripMarker.position.z = ((st.isAiming && st.isMoving) || firingLock || lab.currentClip === 'runFwd') ? 0.30 : 0.45;
   // Fresh world matrices: the mixer + spine dampening already ran
   // this frame, but the gun socket quat is one frame old here (the
   // gun solver runs later in this same function) — the marker
@@ -1063,7 +1067,7 @@ var hintEl = document.querySelector('#controls .hint');
 if (hintEl) {
   hintEl.textContent = 'Drag on the scene to orbit · scroll / pinch to zoom · 1x = the clip\'s natural speed · ' +
     'head damp +28° yaw / −7° pitch applies on the W walk (runFwd) only, exactly like the game · ' +
-    'left-hand IK engages on sprint / ADS / firing only (plain walk/run: clip-raw hand) · ' +
+    'left-hand IK engages on sprint / ADS / firing / plain-W walk (other plain walk/run: clip-raw hand) · ' +
     'Walk Aiming = ADS walk (IK, marker 0.30) · Walk Firing auto-arms Firing on select (IK, marker 0.30) · ' +
     'gun follows the clip\'s hand line (sprint: yaw-only, like the game).';
 }
