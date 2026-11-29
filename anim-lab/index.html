@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Animation Lab — OUTBREAK v3.38</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #dfe6ea;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  #lab-wrap { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #canvas-wrap { flex: 1; position: relative; min-height: 0; }
+  #lab-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+  #top-bar { flex: none; padding: 10px 12px 6px; background: #eef3f5; color: #16212b; }
+  #top-bar h1 { margin: 0; font-size: 17px; letter-spacing: .04em; }
+  #top-bar h1 span { font-weight: 400; color: #4a5a66; font-size: 13px; }
+  #status { margin-top: 2px; font-size: 13px; color: #33505f; }
+  #status.err { color: #b3261e; font-weight: 600; }
+  #controls { flex: none; padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    background: rgba(255,255,255,.95); border-top: 1px solid #b9c6ce; color: #16212b;
+    max-height: 46%; overflow-y: auto; }
+  .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  .row label { font-size: 13px; font-weight: 600; color: #33505f; min-width: 52px; }
+  select, button { font-size: 15px; padding: 9px 10px; border-radius: 8px; border: 1px solid #8fa3af;
+    background: #fff; color: #16212b; }
+  select { flex: 1; min-width: 0; }
+  button { cursor: pointer; }
+  button.active { background: #16212b; color: #fff; border-color: #16212b; }
+  button:disabled { opacity: .45; }
+  .cam-row button { flex: 1; padding: 9px 4px; }
+  input[type="range"] { flex: 1; min-width: 120px; accent-color: #16212b; }
+  .val { font-size: 13px; font-weight: 600; min-width: 44px; text-align: right; }
+  #readout { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; margin-top: 6px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5;
+    color: #1d2f3a; background: #eef3f5; border: 1px solid #c4d0d7; border-radius: 8px; padding: 6px 9px; }
+  #readout b { font-weight: 600; }
+  .hint { font-size: 11.5px; color: #5b6d78; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div id="lab-wrap">
+  <div id="top-bar">
+    <h1>ANIMATION LAB <span>— Leon + M4A1 · OUTBREAK v3.38 · same loader / gun / solver as the game</span></h1>
+    <div id="status">Starting…</div>
+  </div>
+  <div id="canvas-wrap"><canvas id="lab-canvas"></canvas></div>
+  <div id="controls">
+    <div class="row">
+      <label for="clip">Clip</label>
+      <select id="clip"></select>
+    </div>
+    <div class="row">
+      <button id="play-pause" disabled>&#9654; Play</button>
+      <button id="freeze" disabled>Freeze frame</button>
+      <label for="speed">Speed</label>
+      <input type="range" id="speed" min="0.1" max="1" step="0.05" value="1">
+      <span class="val" id="speed-val">1.00x</span>
+    </div>
+    <div class="row">
+      <label for="phase">Phase</label>
+      <input type="range" id="phase" min="0" max="1000" step="1" value="0" disabled>
+      <span class="val" id="phase-val">0%</span>
+    </div>
+    <div class="row cam-row">
+      <button data-cam="front" class="active">Front</button>
+      <button data-cam="side">Side</button>
+      <button data-cam="back">Back</button>
+      <button data-cam="threequarter">3/4 view</button>
+    </div>
+    <div id="readout">Loading…</div>
+    <div class="hint">Drag on the scene to orbit · scroll / pinch to zoom · 1x = the clip's natural speed ·
+      head yaw damp +8&deg; applies on the 23f Run only, exactly like the game · gun follows the clip's hand line (sprint: yaw-only, like the game).</div>
+  </div>
+</div>
+<script src="../src/three.r128.min.js"></script>
+<script src="../src/GLTFLoader.js"></script>
+<script src="../src/fflate.min.js"></script>
+<script src="../src/FBXLoader.js"></script>
+<script src="anim-lab.js"></script>
+</body>
+</html>
