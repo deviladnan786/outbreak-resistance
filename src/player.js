@@ -39,17 +39,25 @@
 // extraction, so the leg cannot reach the ground; that needs a
 // Hips-Y re-extraction (follow-up, not v3.35).
 const LOCO_NATURAL_SPEED = {
-  // v3.38: runFwd is the RETARGETED 23f "Running With Rifle Aimed" clip
-  // (assets/Rifle Run Aimed/run rifle aimed retargeted.fbx) — Blender
-  // retarget of the v3.36 clip: hands dropped ~17 cm (gun back below the
-  // head, face visible), head pitch +33-36 deg -> +8.6-11.6 deg, head yaw
-  // -4.6...-7.0 deg, legs/hips/spine untouched, toeMin bit-identical
-  // (foot-float fix preserved). Measured natural 2.8 m/s. The old 16f
-  // "Run Forward" (v3.37) ran at 4.4 and felt too fast.
-  // All other 8 run directions stay the 16f 8-way clips (4.4).
-  runFwd: 2.8, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
+  // v3.39 (Stage 2): runFwd is now the RETARGETED 31f "Walking
+  // Forward With Rifle" clip (assets/Rifle 8-Way Locomotion Pack/
+  // walk forward.fbx) — Blender palm retarget of the Mixamo walk,
+  // Hips Y kept (rebased, rest-relative). Measured natural 2.06 m/s
+  // (Hips travel 2.1275 m over 31f @30fps; method calibrated: 23f
+  // run 2.778 ~ 2.8, 21f sprint 3.791 ~ 3.8). Plain W is a WALK at
+  // 2.06 m/s, not a run. The 34f walkWaist clip (v3.39 Stage 1) and
+  // the 23f retargeted run clip (v3.38) both stay on disk and in the
+  // lab — simply unwired from W. All other 8 run directions stay the
+  // 16f 8-way clips (4.4) — see the v3.39 diagonal note in the
+  // report: W+A / W+D still play run clips while straight W walks.
+  // v3.39 Stage 2: walkFwd is the SAME walk forward.fbx file (ADS walk)
+  // and now carries its MEASURED natural 2.06 — ADS ts is 1.6/2.06 =
+  // 0.78 (was 0.842 on the old 1.9 estimate, ~0.135 m/s backward foot
+  // slide in ADS walk, now zeroed). The other seven walk* directions
+  // still sit at the old 1.9 estimate (only walk forward was measured).
+  runFwd: 2.06, runBwd: 4.4, runLeft: 4.4, runRight: 4.4,
   runFwdLeft: 4.4, runFwdRight: 4.4, runBwdLeft: 4.4, runBwdRight: 4.4,
-  walkFwd: 1.9, walkBwd: 1.9, walkLeft: 1.9, walkRight: 1.9,
+  walkFwd: 2.06, walkBwd: 1.9, walkLeft: 1.9, walkRight: 1.9,
   walkFwdLeft: 1.9, walkFwdRight: 1.9, walkBwdLeft: 1.9, walkBwdRight: 1.9,
   // v3.36: sprintFwd is the 21f "Rifle Run / Running With Rifle Down" —
   // measured natural 3.8 m/s. Other sprint directions keep old clips (4.6).
@@ -59,33 +67,37 @@ const LOCO_NATURAL_SPEED = {
   crouchWalkFwdLeft: 2.0, crouchWalkFwdRight: 2.0, crouchWalkBwdLeft: 2.0, crouchWalkBwdRight: 2.0,
 };
 
-// v3.38 — RUN HEAD LIFTS, RETARGETED 23f clip (measured live, lifts zeroed):
-// PITCH LIFT REMOVED — the retargeted clip's native head world pitch is
-// -9.9 deg mean (n=8 live probe rounds, range -8.8...-11.4 deg), i.e. it
-// already reads the -10 deg target. There is no _RUN_HEAD_PITCH_LIFT any
-// more; do NOT re-add one without a fresh live measurement. (For the
-// record: the pitch sign is still INVERTED on this clip — live bone-chain
-// probe, 8 rounds x +/-10 deg: slope -0.996 deg world per deg local X,
-// cross-coupling to yaw +0.02 deg — so a pitch lift, if one were ever
-// needed, would take the OPPOSITE sign of the wanted world move, exactly
-// as in v3.37, where +14 deg pushed the world pitch to -37.4 deg.)
-// YAW DAMP RE-TUNED +32 -> +8 deg: the retargeted clip's native head world
-// yaw is -7.7 deg mean (n=8, range -4.6...-9.9 deg across the cycle), not
-// the old 16f clip's -32.1 deg. Turn Neck + Head local Y by +8 deg TOTAL
-// (split +4 deg each, half the constant per bone) while plain-running, so
-// the head world yaw reads ~0 deg (model: World(C) ~= -7.7 + 1.01*C, so
-// C = +8 gives World ~= +0.4 deg; the cycle's own +/-2.6 deg yaw swing
-// stays inside +/-4 deg). runFwd ONLY — see the gate in
-// updateSurvivorKinematics. KNOB: if the live head yaw still reads
-// left/right, change this one value; the 50/50 Neck/Head split stays.
-// SIGN IS POSITIVE AND MEASURED — DO NOT "FIX" IT TO -8: a live bone-chain
-// probe (8 rounds x +/-10 deg in-game, restore drift 0.0 deg) measured
-// slope +1.01 deg world per deg local Y — local +Y maps 1:1 to world yaw,
-// NOT inverted. (Local +X inverts because it is rotated by the chain's
-// Y-twist; local Y is the twist axis itself, so it survives unrotated.)
-// Cross-coupling of a Y test into pitch is +0.04 deg — negligible, and
-// there is no pitch lift left for it to disturb.
-const _RUN_HEAD_YAW_DAMP = THREE.MathUtils.degToRad(+8);
+// v3.39 STAGE 2 — RUN HEAD DAMP, RETUNED LIVE on the 31f walk-forward
+// clip (probe_head_pitch_v339.json, 12 rounds x +/-10 deg per axis,
+// restore drift 0.0 deg; baseline n=30 plain W, liftW=1, old +8 yaw damp):
+// live baseline pitch -20.2 deg (range -20.9...-19.6), yaw -19.6 deg
+// (range -23.5...-16.8). Lab native (no damp): pitch -21.2, yaw -28.0.
+// PITCH (local X): slope -0.95 deg world per deg local X — INVERTED on
+// this clip, as in v3.37/v3.38 (there -0.996): local +X rotates the face
+// DOWN, so a world LIFT takes NEGATIVE local X. Cross-coupling to yaw
+// +0.169 deg per deg local X. YAW (local Y): slope +1.036 deg world per
+// deg local Y — NOT inverted, local +Y maps 1:1 to world yaw. Cross-
+// coupling to pitch +0.176 deg per deg local Y.
+// The two axes are COUPLED (~0.17 cross each way — the head's local
+// frame sits ~10 deg off the world axes), so the constants were solved
+// as a 2x2 system, not independently: wanted world moves from baseline
+// are pitch +10.2 deg (to -10) and yaw +19.6 deg (to 0). Solving
+//   -0.95*dX + 0.176*dY = +10.18
+//   +0.169*dX + 1.036*dY = +19.60
+// gives dX = -7.0, dY = +20.1 — i.e. pitch lift -7 deg TOTAL (local X)
+// and yaw damp +28 deg TOTAL (local Y, was +8). NOTE the pitch value is
+// NOT -10.6: the extra +20 deg of yaw damp itself lifts the pitch by
+// ~+3.5 deg through the cross-coupling, so -7 deg of local X is enough.
+// Baking -10 deg of pitch lift instead would overshoot to ~-6.6 deg.
+// KNOB: if the live head still reads off, change these two values; the
+// 50/50 Neck/Head split stays. runFwd ONLY — see the gate in
+// updateSurvivorKinematics.
+// SIGN WARNINGS — DO NOT "FIX" EITHER: the pitch lift MUST stay
+// NEGATIVE (local -X = world lift; +X pushes the face DOWN, v3.37
+// proved +14 deg drove the world pitch to -37.4 deg) and the yaw damp
+// MUST stay POSITIVE (local +Y = world +yaw 1:1).
+const _RUN_HEAD_YAW_DAMP = THREE.MathUtils.degToRad(+28);
+const _RUN_HEAD_PITCH_LIFT = THREE.MathUtils.degToRad(-7);
 
 class PlayerOperator {
   constructor(scene, camera) {
@@ -100,10 +112,11 @@ class PlayerOperator {
     this.currentGroundY = 0;
     this.radius = 0.42;
 
-    // v3.38: walkSpeed = the runFwd clip's MEASURED natural speed (2.8),
-    // never hardcoded — 4.4 was the old 16f clip's measured value.
+    // v3.39 (Stage 2): walkSpeed = the runFwd clip's MEASURED natural
+    // speed (2.06 — retargeted 31f 8-way walk forward), never hardcoded
+    // — 1.17 was the v3.39 Stage-1 walkWaist clip's measured value.
     // (User rule 2026-11-28: speed is set FROM the clip's measurement.)
-    this.walkSpeed = 2.8;
+    this.walkSpeed = 2.06;
     this.sprintSpeed = 5.8;
     this.adsSpeed = 1.6;
     // v3.36: crouch keeps its v3.35 absolute speed (1.39) — it must not
@@ -197,10 +210,11 @@ class PlayerOperator {
     // moving its marker (see _lhGripMarker, next to tpRifle).
     this._lhPinActive = false; // kept name: the gun solver reads it
     this._lhIkWeight = 0; // 0 = clip pose, 1 = full IK; ramps at 5/s
-    // v3.38: run head-yaw damp blend (see _RUN_HEAD_YAW_DAMP) — 0 = clip
-    // pose, 1 = full +8 deg yaw damp (yaw sign positive and measured:
-    // local +Y = world +yaw 1:1). The v3.37 pitch lift is DELETED in
-    // v3.38: the retargeted clip's native pitch is already -10 deg.
+    // v3.39 Stage 2: run head damp blend (see _RUN_HEAD_YAW_DAMP /
+    // _RUN_HEAD_PITCH_LIFT) — 0 = clip pose, 1 = full +28 deg yaw damp
+    // + -7 deg pitch lift, both measured live on the retargeted 31f
+    // walk-forward clip (pitch local X INVERTED, yaw local Y 1:1,
+    // ~0.17 cross-coupling each way, solved as a 2x2 system).
     // Ramps at 5/s both ways and snaps to 0 only when dead/dying —
     // never snaps on a plain runFwd exit, or the head pops (see
     // updateSurvivorKinematics).
@@ -1167,12 +1181,13 @@ class PlayerOperator {
       // Pack (assets/Rifle Run/) — replaces the original pack files,
       // which were downloads for a different character. Same motion,
       // namespace-stripped + Hips location stripped at extraction.
-      // v3.38: runFwd is the RETARGETED 23f "Running With Rifle Aimed"
-      // (assets/Rifle Run Aimed/run rifle aimed retargeted.fbx) — see
-      // LOCO_NATURAL_SPEED. The old 16f "Run Forward" (v3.37) is off
-      // runFwd; the untouched v3.36 file stays on disk. Hips Y kept
-      // (rebased, rest-relative) at extraction; see loader.
-      runFwd: 'assets/Rifle Run Aimed/run rifle aimed retargeted.fbx',
+      // v3.39 (Stage 2): runFwd is the RETARGETED 31f "Walking Forward
+      // With Rifle" (assets/Rifle 8-Way Locomotion Pack/walk forward.fbx)
+      // — Blender palm retarget, see LOCO_NATURAL_SPEED. Plain W walks
+      // at 2.06 m/s. The 34f walkWaist clip and the v3.38 23f retargeted
+      // run clip both stay on disk (and in the lab) — unwired.
+      // Hips Y kept (rebased, rest-relative) at extraction; see loader.
+      runFwd: 'assets/Rifle 8-Way Locomotion Pack/walk forward.fbx',
       runBwd: 'assets/Rifle Run/run backward.fbx',
       runLeft: 'assets/Rifle Run/run left.fbx',
       runRight: 'assets/Rifle Run/run right.fbx',
@@ -1340,6 +1355,9 @@ class PlayerOperator {
 
             // v3.36/v3.37: keep Hips Y for the two re-extracted Rifle Run clips
             // (runFwd 16f, sprintFwd 21f) — Hips Y was stripped at
+            // v3.39 Stage 2: runFwd is now the retargeted 31f walk-forward
+            // clip (same character, same 95.926 cm rest height) — the
+            // rebase below still applies.
             // extraction before v3.36, leaving Hips Y constant so the
             // 0.89 m leg could not reach the ground (foot float ~0.25 m).
             // Rebase is REST-RELATIVE, not first-frame-relative:
@@ -1385,8 +1403,13 @@ class PlayerOperator {
             // unbound tracks bind to the mixer root and twist the body.
             // v3.36: the new 21f sprint clip is also an all-bones bake
             // (659 fcurves) — sprintFwd joins the filter set.
+            // v3.39 (Stage 2): idleAiming is a 68-track bake carrying the
+            // same extra bones — it joins the filter set (option b,
+            // one-line filter, same proven pattern as runFwd/sprintFwd).
+            // The filter keeps the clip's arm tracks, so the idleAiming
+            // palm retarget in the FBX is preserved — do NOT re-export it.
             const boneFilterKeys = new Set([...hitClipKeys, 'punchJab', 'punchCross', 'punchHook', 'kickFront', 'kickRoundhouse',
-              'runFwd', 'runBwd', 'runLeft', 'runRight', 'runFwdLeft', 'runFwdRight', 'runBwdLeft', 'runBwdRight', 'sprintFwd']);
+              'runFwd', 'runBwd', 'runLeft', 'runRight', 'runFwdLeft', 'runFwdRight', 'runBwdLeft', 'runBwdRight', 'sprintFwd', 'idleAiming']);
             if (boneFilterKeys.has(key)) {
               clip.tracks = clip.tracks.filter((t) => {
                 const dot = t.name.lastIndexOf('.');
@@ -1517,15 +1540,19 @@ class PlayerOperator {
           this.survivorSpine2.rotation.z *= 0.35;
           this.survivorSpine2.rotation.y *= 0.35;
         }
-        // v3.38 RUN HEAD-YAW DAMP (pitch lift REMOVED — see the constant):
-        // the retargeted 23f runFwd clip's native head world yaw is
-        // -7.7 deg (live probe, n=8), so Neck + Head local Y turn +8 deg
-        // total (+4 deg each, half of _RUN_HEAD_YAW_DAMP per bone) while
-        // plain-running, so the head world yaw reads ~0 deg. The pitch
-        // needs NO correction: the retargeted clip's native world pitch
-        // is -9.9 deg, already the -10 deg target — the old -14 deg
-        // pitch lift is deleted, not zeroed. runFwd ONLY: gated on
-        // currentActionName. The weight ramps at 5/s toward the runFwd
+        // v3.39 Stage 2 RUN HEAD DAMP (yaw +28 deg, pitch lift -7 deg
+        // local X — see the constants): the gate fires on
+        // currentActionName === 'runFwd', the retargeted 31f
+        // walk-forward clip. Live-measured on this clip (probe
+        // 12 rounds x +/-10 deg/axis): baseline pitch -20.2 / yaw
+        // -19.6 deg, pitch slope -0.95 (INVERTED — negative local X
+        // lifts the world pitch), yaw slope +1.036, cross-coupling
+        // ~0.17 each way, solved as a 2x2 system for pitch -10 /
+        // yaw 0. The -7 deg pitch value already accounts for the
+        // +3.5 deg of pitch lift the +28 deg yaw damp contributes
+        // through cross-coupling — do not "correct" it to -10.
+        // runFwd ONLY: gated on currentActionName. The weight ramps at
+        // 5/s toward the runFwd
         // action's effective weight on entry AND ramps back down at 5/s
         // toward 0 on exit / when a pose-owner (punch/kick/holster/
         // dropkick/roll/wall-run/shootdodge/hit-react) takes over — it
@@ -1551,6 +1578,11 @@ class PlayerOperator {
         if (this._runHeadLiftW > 0) {
           if (this.survivorNeck) this.survivorNeck.rotation.y += _RUN_HEAD_YAW_DAMP * 0.5 * this._runHeadLiftW;
           if (this.survivorHead) this.survivorHead.rotation.y += _RUN_HEAD_YAW_DAMP * 0.5 * this._runHeadLiftW;
+          // v3.39 Stage 2 pitch lift: NEGATIVE local X lifts the world
+          // pitch (inverted, slope -0.95 measured live on this clip).
+          // DO NOT flip the sign — +X pushes the face DOWN.
+          if (this.survivorNeck) this.survivorNeck.rotation.x += _RUN_HEAD_PITCH_LIFT * 0.5 * this._runHeadLiftW;
+          if (this.survivorHead) this.survivorHead.rotation.x += _RUN_HEAD_PITCH_LIFT * 0.5 * this._runHeadLiftW;
         }
         this.survivorModel.updateMatrixWorld(true);
       }
@@ -1895,13 +1927,17 @@ class PlayerOperator {
   // action change, so it must be re-applied). Only locomotion clips are
   // scaled — combat/idle/hit clips keep their authored rate.
   //   v3.35 (old 16f clips): run* 4.4, walk* 1.9, sprint* 4.6, crouchWalk* 2.0.
-  //   v3.38: runFwd is the retargeted 23f clip (measured 2.8; plain W
-  //     2.8 -> 1.00x, firing strafe 2.8 -> 1.00x); the other 7 run
-  //     directions are still the old 16f clips (4.4). sprintFwd is the
-  //     21f Rifle Run Down (measured 3.8; sprint 5.8 -> 1.53x).
-  //     walk* 1.9 (ADS 1.6 -> 0.84x), crouchWalk* 2.0 (crouch 1.39 ->
-  //     0.70x). The other 7 sprint directions still use the old clips
-  //     (sprint* 4.6).
+  //   v3.39 Stage 2: runFwd is the retargeted 31f walk-forward clip
+  //     (measured 2.06; plain W 2.06 -> 1.00x, firing strafe W 2.06
+  //     -> 1.00x); the other 7 run directions are still the old 16f
+  //     clips (4.4), so W+A / W+D play at 2.06/4.4 -> 0.47x
+  //     (slow-motion run cycles — known v3.39 inconsistency, diagonals
+  //     untouched).
+  //     sprintFwd is the 21f Rifle Run Down (measured 3.8; sprint
+  //     5.8 -> 1.53x). walkFwd 2.06 (ADS 1.6 -> 0.78x, v3.39 Stage 2);
+  //     the other 7 walk* directions still use the old 1.9 estimate
+  //     (unmeasured), crouchWalk* 2.0 (crouch 1.39 -> 0.70x). The
+  //     other 7 sprint directions still use the old clips (sprint* 4.6).
   //   NOTE: the pre-v3.36 comment here quoted run/sprint 3.4 m/s — that was
   //     the v3.34 diagnosis estimate, WRONG; the v3.35 stepped-clip table
   //     (LOCO_NATURAL_SPEED) is the true value. Do not revive 3.4.
@@ -3308,7 +3344,7 @@ class PlayerOperator {
     else if (!this.isGrounded) this.moveState = 'AIRBORNE';
     else if (this.isCrouching) this.moveState = isMoving ? 'CROUCH WALKING' : 'CROUCHING';
     else if (this.isSprinting) this.moveState = 'SPRINTING';
-    else if (isMoving) this.moveState = this.isAiming ? 'WALKING' : 'RUNNING'; // v3.36: plain W runs (runFwd) — the badge lied; ADS keeps WALKING (tactical walk 1.6 m/s)
+    else if (isMoving) this.moveState = 'WALKING'; // v3.39: plain W walks now (runFwd = retargeted walk-forward, 2.06 m/s) — the v3.36 'RUNNING' badge would lie; ADS is also WALKING (tactical walk 1.6 m/s)
     else if (this.idleTimer >= 5.0) this.moveState = 'TACTICAL IDLE SCAN';
     else if (this.weaponLocation === 'BACK') this.moveState = this.boxingCombatTimer > 0 ? 'BOXING GUARD (UNARMED)' : 'UNARMED (RELAXED)';
     else this.moveState = 'COMBAT READY';

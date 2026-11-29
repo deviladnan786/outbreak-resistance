@@ -42,7 +42,7 @@ var CLIPS = [
   { key: 'runOld16f',   label: 'Run — old 16f (v3.37)',             file: '../assets/Rifle Run/run forward.fbx',                    hipsY: true,  filter: true },
   { key: 'sprintFwd',   label: 'Sprint — 21f Rifle Down',           file: '../assets/Rifle Run Down/run rifle down.fbx',            hipsY: true,  filter: true },
   { key: 'walkFwd',     label: 'Walk — ADS (8-way pack)',           file: '../assets/Rifle 8-Way Locomotion Pack/walk forward.fbx',  hipsY: false, filter: false },
-  { key: 'idleAiming',  label: 'Idle Aiming',                       file: '../assets/Rifle 8-Way Locomotion Pack/idle aiming.fbx',  hipsY: false, filter: false },
+  { key: 'idleAiming',  label: 'Idle Aiming',                       file: '../assets/Rifle 8-Way Locomotion Pack/idle aiming.fbx',  hipsY: false, filter: true }, /* v3.39 Stage 2: 68-track bake — filter on, same pattern as runFwd/sprintFwd; arm tracks (palm retarget) kept */
   { key: 'runFwdLeft',  label: 'Run Fwd-Left (16f)',                file: '../assets/Rifle Run/run forward left.fbx',               hipsY: false, filter: true },
   { key: 'runBwdRight', label: 'Run Bwd-Right (16f)',               file: '../assets/Rifle Run/run backward right.fbx',             hipsY: false, filter: true },
   /* Rifle Walk pack (extracted 2026-11-29, Hips Y kept rebased, measured
