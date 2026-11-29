@@ -1,6 +1,6 @@
-/* Animation Lab — OUTBREAK: RESISTANCE v3.38
+/* Animation Lab — OUTBREAK: RESISTANCE v3.40
  * Standalone clip inspector: Leon + the game's M4A1, same loader / gun /
- * solver as the game (player.js v3.38). NO game files are touched.
+ * solver as the game (player.js v3.40). NO game files are touched.
  * Paths are relative to anim-lab/ so the page works from the repo root on
  * GitHub Pages / Netlify / Vercel. No build step.
  *
@@ -18,8 +18,8 @@
  * - Clips: FBXLoader, bone filter (LEON_BONES), Hips Y kept rebased
  *   (Y' = bindY + (Y - 95.926)) for runFwd / sprintFwd / runOld16f, all
  *   other .position tracks stripped — same as loadMixamoFBXAnimations.
- * - Per frame, after mixer.update(): spine sway damped x0.35, run head-yaw
- *   damp +8 deg (runFwd only, 5/s ramp), left-hand IK onto the front-grip
+ * - Per frame, after mixer.update(): spine sway damped x0.35, run head
+ *   damp +28 deg yaw / -7 deg pitch lift (runFwd only, 5/s ramp), left-hand IK onto the front-grip
  *   marker (aiming / sprinting / firing only, 0.90 sprint reach cap,
  *   5/s weight ramp), then the gun socket quaternion from the hand-line
  *   solver (sprint: yaw-only branch) — same as updateSurvivorKinematics
@@ -31,14 +31,18 @@
  *   checkbox; leaving it disarms again — uncheck after selecting to see
  *   the raw clip), everything else = plain locomotion (no IK); the Firing
  *   checkbox stands in for mouseLeftHeld. Plain walk/run therefore get
- *   IK weight 0, like the game. The +8 deg head-yaw damp stays runFwd
- *   only — the new walk clips show their TRUE pose.
+ *   IK weight 0, like the game. The +28 deg yaw / -7 deg pitch head damp
+ *   stays runFwd only — the new walk clips show their TRUE pose.
  */
 'use strict';
 
 /* --- Clip list: data-driven. Add one line to add a clip. --------------- */
 var CLIPS = [
-  { key: 'runFwd',      label: 'Run — 23f retargeted (v3.38 live)', file: '../assets/Rifle Run Aimed/run rifle aimed retargeted.fbx', hipsY: true,  filter: true },
+  /* v3.39: runFwd IS the game's W — the 31f walk forward.fbx (measured
+   * natural 2.06 m/s, Blender palm retarget, -0.082 m Hips-Y shift).
+   * The old 23f retargeted run stays as its own entry below. */
+  { key: 'runFwd',      label: 'Walk — W (walk forward 31f, v3.40)', file: '../assets/Rifle 8-Way Locomotion Pack/walk forward.fbx', hipsY: true, filter: true },
+  { key: 'runOld23f',   label: 'Run — old 23f retargeted (v3.38)',        file: '../assets/Rifle Run Aimed/run rifle aimed retargeted.fbx', hipsY: true,  filter: true },
   { key: 'runOld16f',   label: 'Run — old 16f (v3.37)',             file: '../assets/Rifle Run/run forward.fbx',                    hipsY: true,  filter: true },
   { key: 'sprintFwd',   label: 'Sprint — 21f Rifle Down',           file: '../assets/Rifle Run Down/run rifle down.fbx',            hipsY: true,  filter: true },
   { key: 'walkFwd',     label: 'Walk — ADS (8-way pack)',           file: '../assets/Rifle 8-Way Locomotion Pack/walk forward.fbx',  hipsY: false, filter: false },
@@ -46,8 +50,8 @@ var CLIPS = [
   { key: 'runFwdLeft',  label: 'Run Fwd-Left (16f)',                file: '../assets/Rifle Run/run forward left.fbx',               hipsY: false, filter: true },
   { key: 'runBwdRight', label: 'Run Bwd-Right (16f)',               file: '../assets/Rifle Run/run backward right.fbx',             hipsY: false, filter: true },
   /* Rifle Walk pack (extracted 2026-11-29, Hips Y kept rebased, measured
-   * two-handed in Blender) — own action names, NOT runFwd, so the +8 deg
-   * head-yaw damp does NOT apply and each shows its true pose. */
+   * two-handed in Blender) — own action names, NOT runFwd, so the +28 deg
+   * yaw / -7 deg pitch head damp does NOT apply and each shows its true pose. */
   { key: 'walkAiming',  label: 'Walk Aiming — Walking While Aiming Rifle (42f)', file: '../assets/Rifle Walk/walk aiming.fbx', hipsY: true, filter: true },
   { key: 'walkDown',    label: 'Walk Down — Walking With Rifle Down (40f)',      file: '../assets/Rifle Walk/walk down.fbx',   hipsY: true, filter: true },
   { key: 'walkWaist',   label: 'Walk Waist — Walking With Rifle At Waist Level (34f)', file: '../assets/Rifle Walk/walk waist.fbx', hipsY: true, filter: true },
@@ -68,7 +72,13 @@ var LEON_BONES = new Set([
   'mixamorigRightShoulder', 'mixamorigRightToeBase', 'mixamorigRightUpLeg',
   'mixamorigSpine', 'mixamorigSpine1', 'mixamorigSpine2'
 ]);
-var RUN_HEAD_YAW_DAMP = THREE.MathUtils.degToRad(8); /* v3.38: +8 deg, runFwd only */
+/* v3.39 (player.js:99-100): +28 deg yaw damp, -7 deg pitch lift, runFwd
+ * only. SIGN WARNINGS — DO NOT "FIX" EITHER: the pitch lift MUST stay
+ * NEGATIVE (local -X = world lift; +X pushes the face DOWN, v3.37 proved
+ * +14 deg drove the world pitch to -37.4 deg) and the yaw damp MUST stay
+ * POSITIVE (local +Y = world +yaw 1:1). */
+var RUN_HEAD_YAW_DAMP = THREE.MathUtils.degToRad(28);
+var RUN_HEAD_PITCH_LIFT = THREE.MathUtils.degToRad(-7);
 var HIPS_REST_Y = 95.926; /* Leonard's Hips rest height, cm — measured at extraction */
 
 /* --- loadWithTimeout: copied verbatim from src/zombies.js (v3.35) ------ */
@@ -120,6 +130,7 @@ var lab = {
   clipsLoaded: 0, clipsFailed: [],
   playing: false, speed: 1,
   gunClipAge: 0, gunHandBlend: 0, gunYawBlend: 0, gunYawQuat: null,
+  gunHandPitchSm: null, gunHandPitchTau: 0.10, gunHandPitchRaw: null, /* v3.40: hand-line pitch low-pass state, mirrors player.js */
   runHeadLiftW: 0, hipsBind: undefined,
   lhIkWeight: 0, lhPinActive: false, ikEnabled: true, firing: false,
   cam: { az: 0, el: 0.12, dist: 2.8, target: new THREE.Vector3(0, 1.35, 0) },
@@ -716,14 +727,32 @@ function computeGunTargetQuat(delta) {
     var dir = dist > 1e-6 ? toLH.clone().normalize() : null;
     var facing = new THREE.Vector3(0, 0, 1).applyQuaternion(lab.root.quaternion);
     gripLHDist = dist; gripLHDir = dir; gripLHFacing = facing;
-    if (dir && dist > 0.20 && dist < 0.55 && dir.dot(facing) > 0.25) {
+    if (dir && dist > 0.15 && dist < 0.55 && dir.dot(facing) > 0.25) {
+      /* v3.40: floor 0.20 -> 0.15 m + pitch low-pass, mirrors player.js
+       * (re-targeted walk clip cycle minimum 0.1988 m; old 0.20 floor sat
+       * ON the minimum and snapped the barrel to 0 deg once per cycle).
+       * Only the pitch of the grip->LH direction is smoothed (tau 0.10 s);
+       * yaw passes through untouched, so turns cannot lag. */
+      var pitchRaw = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+      lab.gunHandPitchRaw = pitchRaw;
+      var tau = lab.gunHandPitchTau;
+      var a = tau > 0 ? 1 - Math.exp(-(delta || 0) / tau) : 1;
+      if (lab.gunHandPitchSm == null) lab.gunHandPitchSm = pitchRaw;
+      else lab.gunHandPitchSm += (pitchRaw - lab.gunHandPitchSm) * a;
+      var yawHL = Math.atan2(dir.x, dir.z);
+      var cp = Math.cos(lab.gunHandPitchSm), sp = Math.sin(lab.gunHandPitchSm);
+      var dirSm = new THREE.Vector3(Math.sin(yawHL) * cp, sp, Math.cos(yawHL) * cp);
       var up = new THREE.Vector3(0, 1, 0);
-      var x = new THREE.Vector3().crossVectors(up, dir);
+      var x = new THREE.Vector3().crossVectors(up, dirSm);
       if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
       x.normalize();
-      var y = new THREE.Vector3().crossVectors(dir, x);
-      handQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, dir));
+      var y = new THREE.Vector3().crossVectors(dirSm, x);
+      handQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, dirSm));
+    } else {
+      lab.gunHandPitchSm = null; /* v3.40: gate failed — drop stale pitch */
     }
+  } else {
+    lab.gunHandPitchSm = null; /* v3.40: no gun/hand — drop stale pitch */
   }
   var cn = lab.currentClip || '';
   var st = labState();
@@ -773,8 +802,10 @@ function applyFrameCorrections(delta) {
   if (B.spine) { B.spine.rotation.z *= 0.35; B.spine.rotation.y *= 0.35; }
   if (B.spine1) { B.spine1.rotation.z *= 0.35; B.spine1.rotation.y *= 0.35; }
   if (B.spine2) { B.spine2.rotation.z *= 0.35; B.spine2.rotation.y *= 0.35; }
-  /* v3.38 run head-yaw damp: +8 deg total (+4 deg each on Neck/Head),
-   * runFwd only, weight ramps at 5/s toward the action's weight. */
+  /* v3.39 run head damp: +28 deg yaw / -7 deg pitch lift total (+14 deg
+   * yaw / -3.5 deg pitch each on Neck/Head), runFwd only, weight ramps at
+   * 5/s toward the action's weight. Pitch lift is NEGATIVE local X — DO
+   * NOT flip the sign (see RUN_HEAD_PITCH_LIFT above). */
   var liftTarget = (lab.currentClip === 'runFwd' && lab.activeAction)
     ? lab.activeAction.getEffectiveWeight() : 0;
   var rate = 5;
@@ -783,6 +814,10 @@ function applyFrameCorrections(delta) {
   if (lab.runHeadLiftW > 0) {
     if (B.neck) B.neck.rotation.y += RUN_HEAD_YAW_DAMP * 0.5 * lab.runHeadLiftW;
     if (B.head) B.head.rotation.y += RUN_HEAD_YAW_DAMP * 0.5 * lab.runHeadLiftW;
+    /* v3.39 pitch lift: NEGATIVE local X lifts the world pitch (inverted,
+     * slope -0.95 measured live on this clip). DO NOT flip the sign. */
+    if (B.neck) B.neck.rotation.x += RUN_HEAD_PITCH_LIFT * 0.5 * lab.runHeadLiftW;
+    if (B.head) B.head.rotation.x += RUN_HEAD_PITCH_LIFT * 0.5 * lab.runHeadLiftW;
   }
   if (lab.model) lab.model.updateMatrixWorld(true);
   /* v3.30 left-hand IK — runs BEFORE the gun solver, exactly like the
@@ -1027,7 +1062,7 @@ makeToggleRow();
 var hintEl = document.querySelector('#controls .hint');
 if (hintEl) {
   hintEl.textContent = 'Drag on the scene to orbit · scroll / pinch to zoom · 1x = the clip\'s natural speed · ' +
-    'head yaw damp +8° applies on the 23f Run only, exactly like the game · ' +
+    'head damp +28° yaw / −7° pitch applies on the W walk (runFwd) only, exactly like the game · ' +
     'left-hand IK engages on sprint / ADS / firing only (plain walk/run: clip-raw hand) · ' +
     'Walk Aiming = ADS walk (IK, marker 0.30) · Walk Firing auto-arms Firing on select (IK, marker 0.30) · ' +
     'gun follows the clip\'s hand line (sprint: yaw-only, like the game).';

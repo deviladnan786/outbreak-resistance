@@ -196,6 +196,14 @@ class PlayerOperator {
     this._gunHandBlend = 0; // v3.28: 0 = face-aligned barrel, 1 = clip hand-line
     this._gunYawBlend = 0; // v3.34: 0 = face-aligned barrel, 1 = yaw-only hand line (sprint)
     this._gunYawQuat = null; // v3.34: last yaw-only target quat (held while the blend decays)
+    // v3.40: hand-line pitch low-pass state (see _computeGunTargetQuat).
+    // _gunHandPitchSm = smoothed pitch (rad) of the grip->LH direction,
+    // null = uninitialised (re-seeds on the next trusted frame). Tau 0.10 s
+    // attenuates the ~2 Hz gait bob without lagging turns (yaw untouched).
+    // Set _gunHandPitchTau = 0 to disable the smoothing (probe A/B).
+    this._gunHandPitchSm = null;
+    this._gunHandPitchTau = 0.10;
+    this._gunHandPitchRaw = null; // v3.40 diagnostic: raw hand-line pitch (rad)
     // v3.29 release-twist guard: blend back to the hand line ONLY when
     // the active clip is a valid two-handed grip clip that has been
     // playing long enough, and not during/just after a hit reaction.
@@ -1959,9 +1967,16 @@ class PlayerOperator {
   // ~0.35 m from the grip, and the left hand sits ~0.34 m from the grip
   // in idle/run/walk, so pointing the barrel at the left hand lands the
   // handguard in the palm. The hand line is only trusted when it looks
-  // like a real two-handed grip (0.20-0.55 m, pointing forward of the
+  // like a real two-handed grip (0.15-0.55 m, pointing forward of the
   // body) — in the no-clip fallback pose the arms hang at the sides and
   // the face-aligned barrel is used instead. Blends over ~0.22 s.
+  // v3.40: floor lowered 0.20 -> 0.15 m. The re-targeted walk-forward
+  // clip's grip->LH cycle minimum is 0.1988 m (Blender; ~0.200-0.204 m
+  // in game), so the old 0.20 floor sat ON the minimum and the gate
+  // dropped out for one frame per cycle, snapping the barrel to 0 deg.
+  // 0.15 keeps real margin below the cycle minimum; do NOT raise it
+  // back toward 0.19. The residual 6-16 deg gait swing is NOT a gate
+  // problem — see the pitch low-pass in the hand-line block below.
   _computeGunTargetQuat(aimPitch, delta, isAiming, isFiring) {
     // v3.28 SIGN NOTE: the face quat uses R_x(-aimPitch), NOT +aimPitch.
     // aimPitch is computed in update() from the camera direction
@@ -1996,14 +2011,36 @@ class PlayerOperator {
       const dir = dist > 1e-6 ? toLH.clone().normalize() : null;
       const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
       gripLHDist = dist; gripLHDir = dir; gripLHFacing = facing;
-      if (dir && dist > 0.20 && dist < 0.55 && dir.dot(facing) > 0.25) {
+      if (dir && dist > 0.15 && dist < 0.55 && dir.dot(facing) > 0.25) {
+        // v3.40 PITCH LOW-PASS: the clip's left hand still bobs relative
+        // to the grip through the gait, so the raw hand-line pitch swings
+        // 6-16 deg per step even with the gate fixed. Smooth ONLY the
+        // pitch of the grip->LH direction (tau 0.10 s, first-order lag);
+        // yaw is passed through untouched, so the gun cannot lag a turn.
+        // The basis is rebuilt from the smoothed direction exactly as
+        // before — no solver redesign, no change to the sprint yaw branch
+        // or the firing marker behaviour. State resets whenever the gate
+        // fails, so a stale pitch can never snap back in.
+        const pitchRaw = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+        this._gunHandPitchRaw = pitchRaw;
+        const tau = this._gunHandPitchTau;
+        const a = tau > 0 ? 1 - Math.exp(-(delta || 0) / tau) : 1;
+        if (this._gunHandPitchSm == null) this._gunHandPitchSm = pitchRaw;
+        else this._gunHandPitchSm += (pitchRaw - this._gunHandPitchSm) * a;
+        const yawHL = Math.atan2(dir.x, dir.z);
+        const cp = Math.cos(this._gunHandPitchSm), sp = Math.sin(this._gunHandPitchSm);
+        const dirSm = new THREE.Vector3(Math.sin(yawHL) * cp, sp, Math.cos(yawHL) * cp);
         const up = new THREE.Vector3(0, 1, 0);
-        let x = new THREE.Vector3().crossVectors(up, dir);
+        let x = new THREE.Vector3().crossVectors(up, dirSm);
         if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
         x.normalize();
-        const y = new THREE.Vector3().crossVectors(dir, x);
-        handQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, dir));
+        const y = new THREE.Vector3().crossVectors(dirSm, x);
+        handQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, dirSm));
+      } else {
+        this._gunHandPitchSm = null; // v3.40: gate failed — drop stale pitch
       }
+    } else {
+      this._gunHandPitchSm = null; // v3.40: no gun/hand — drop stale pitch
     }
     // v3.29: the hand line is only trusted when the ACTIVE clip is a
     // real two-handed grip clip (locomotion/idle) that has been playing
