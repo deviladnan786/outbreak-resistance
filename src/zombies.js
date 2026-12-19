@@ -121,19 +121,19 @@ const ZOMBIE_TYPES = {
   // romero/boss because they survive 2+ shots to one zone.
   walker: {
     file: 'assets/zombies/fbx/revenant.fbx',
-    speed: 0.65, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    speed: 0.52, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     chase: 'walk_revenant', attack: 'attack_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
     attackWindup: 0.45, attackDur: 0.9
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
     file: 'assets/zombies/fbx/prisoner.fbx',
-    speed: 1.02, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    speed: 0.80, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   },
   zombiegirl: {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
-    speed: 0.61, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
+    speed: 0.48, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     chase: 'walk_creeping', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.4, attackDur: 0.85
   },
@@ -156,7 +156,7 @@ const ZOMBIE_TYPES = {
   // reaching attack range (roar -> run at 2.2 m/s -> jump).
   skeleton: {
     file: 'assets/zombies/fbx/skeleton.fbx',
-    speed: 0.86, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
+    speed: 0.70, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
     chase: 'walk', attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
     attackWindup: 1.0, attackDur: 2.43,
     attackAltWindup: 0.6, attackAltDur: 1.2,
@@ -173,8 +173,8 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 0.65, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
-    crawlSpeed: 0.80, // v3.46 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.9x
+    speed: 0.52, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    crawlSpeed: 0.66, // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
     chase: 'walk', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   }
@@ -494,7 +494,8 @@ class Zombie {
     // Per-zombie variety (0.92-1.12) scales BOTH speed and clip rate,
     // so feet stay planted at any rhythm. Mixer itself stays 1.0 so
     // attack/hit/death timing is exact. v3.45: speeds lowered so chase rate ~1.9x max (4-5x was jerky jhatke).
-    this._speedVariety = 0.96 + Math.random() * 0.08; // v3.45 narrow variety, smooth
+    this._speedVariety = 0.97 + Math.random() * 0.06; // v3.48 narrow variety, smooth
+    // v3.48: chase clip rate cap ~1.5x (1.9x = prisoner fast + shoulders jhatke-jhatke)
     this._crawlHitSlowT = 0;
     const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44 };
     const bodyS = this.cfg.scale || 1;
@@ -506,8 +507,8 @@ class Zombie {
     // v3.46: cfg.crawlSpeed (romero buddha 0.80) overrides the 40% rule,
     // capped at natural*1.82 so clip rate with variety (<=1.04) stays <=~1.9x smooth.
     this._crawlSpeed = this.cfg.crawlSpeed
-      ? Math.min(this.cfg.crawlSpeed, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.82)
-      : Math.min(this.cfg.speed * 0.4, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.6);
+      ? Math.min(this.cfg.crawlSpeed, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.5)
+      : Math.min(this.cfg.speed * 0.4, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.5);
     const crawlAct = this.actions[this.cfg.crawl];
     if (crawlAct && NATURAL[this.cfg.crawl]) {
       crawlAct.timeScale = (this._crawlSpeed * this._speedVariety) / (NATURAL[this.cfg.crawl] * bodyS);
@@ -516,7 +517,7 @@ class Zombie {
       this.actions['run'].timeScale = 2.2 / NATURAL.run; // boss enrage run
     }
     this.mixer.timeScale = 1;
-    this.playClip(this.cfg.chase, 0.1);
+    this.playClip(this.cfg.chase, 0.25);
     // v3.44 — CONTACT SHADOW: soft dark disc under the zombie so it
     // reads planted on the ground even where the moon shadow is faint.
     // Counter-scaled like the hitbox; follows via scene root (x/z only,
@@ -555,6 +556,13 @@ class Zombie {
     this._tmpClampV = new THREE.Vector3();
     this.scene.traverse((o) => {
       if (o.isBone && /foot|toe/i.test(o.name)) this._groundBones.push(o);
+    });
+    // v3.48 — UPPER-BODY SMOOTHING: shoulders/spine/neck jhatke-jhatke
+    // at high clip rates. Low-pass their rotations while chasing
+    // (mixer overwrites each frame; slerp from last smoothed pose).
+    this._upperBones = [];
+    this.scene.traverse((o) => {
+      if (o.isBone && /shoulder|spine|neck/i.test(o.name)) this._upperBones.push({ bone: o, prev: null });
     });
   }
 
@@ -601,7 +609,7 @@ class Zombie {
   // up to 3s — ends early if he reaches attack range (then he just
   // attacks; no jump needed when he is already on the player).
   _startEnrageRun() {
-    if (!this.actions['run']) { this.state = 'chase'; this.playClip(this.chaseClip(), 0.12); return; }
+    if (!this.actions['run']) { this.state = 'chase'; this.playClip(this.chaseClip(), 0.25); return; }
     this.state = 'enrage_run';
     this._enrageRunT = 0;
     this._enrageRunDur = 3.0;
@@ -618,7 +626,7 @@ class Zombie {
     if (!this.actions['jump']) {
       // Jump clip not wired yet — skip the jump step, resume the chase.
       this.state = 'chase';
-      this.playClip(this.chaseClip(), 0.12);
+      this.playClip(this.chaseClip(), 0.25);
       return;
     }
     // Travel toward the player's position at jump start, capped at 8m.
@@ -640,7 +648,8 @@ class Zombie {
     this.playOnce('jump', 0.08);
   }
 
-  playClip(name, fade = 0.15) {
+  // v3.48 longer crossfade, smooth shoulders
+  playClip(name, fade = 0.28) {
     const next = this.actions[name];
     if (!next) return;
     if (this.activeAction === next) {
@@ -863,6 +872,16 @@ class Zombie {
   update(dt, player, zombies, environment) {
     if (!this.alive) return false;
     this.mixer.update(dt);
+    // v3.48 upper-body low-pass (chase only; attack/hit/death exact)
+    if (this.state === 'chase' && this._upperBones) {
+      const blend = 1 - Math.exp(-dt * 22); // ~0.31/frame at 60fps
+      for (const u of this._upperBones) {
+        if (u.prev) u.bone.quaternion.slerp(u.prev, 1 - blend);
+        if (!u.prev) u.prev = u.bone.quaternion.clone(); else u.prev.copy(u.bone.quaternion);
+      }
+    } else if (this._upperBones) {
+      for (const u of this._upperBones) u.prev = null;
+    }
     // Enrage cooldown ticks down (boss only — other zombies never set it).
     if (this._enrageCooldown > 0) this._enrageCooldown -= dt;
 
@@ -938,7 +957,7 @@ class Zombie {
       this.stateT -= dt;
       if (this.stateT <= 0) {
         this.state = 'chase';
-        this.playClip(this.chaseClip(), 0.12);
+        this.playClip(this.chaseClip(), 0.25);
       }
       return true;
     }
@@ -953,7 +972,7 @@ class Zombie {
           this.stumbled = false;
         }
         this.state = 'chase';
-        this.playClip(this.chaseClip(), 0.12);
+        this.playClip(this.chaseClip(), 0.25);
       }
       return true;
     }
@@ -972,7 +991,7 @@ class Zombie {
           this.playOnce('kip_up', 0.08);
         } else {
           this.state = 'chase';
-          this.playClip(this.chaseClip(), 0.12);
+          this.playClip(this.chaseClip(), 0.25);
         }
       }
       return true;
@@ -984,7 +1003,7 @@ class Zombie {
       this.stateT -= dt;
       if (this.stateT <= 0) {
         this.state = 'chase';
-        this.playClip(this.chaseClip(), 0.12);
+        this.playClip(this.chaseClip(), 0.25);
       }
       return true;
     }
@@ -998,7 +1017,7 @@ class Zombie {
       this.stateT -= dt;
       if (this.stateT <= 0) {
         if (this.state === 'enrage_roar') this._startEnrageRun();
-        else { this.state = 'chase'; this.playClip(this.chaseClip(), 0.12); }
+        else { this.state = 'chase'; this.playClip(this.chaseClip(), 0.25); }
       }
       return true;
     }
@@ -1023,7 +1042,7 @@ class Zombie {
       }
       if (dist <= this.cfg.range) {
         this.state = 'chase';
-        this.playClip(this.chaseClip(), 0.12);
+        this.playClip(this.chaseClip(), 0.25);
       } else if (this._enrageRunT >= this._enrageRunDur) {
         this._startEnrageJump(player);
       }
@@ -1044,7 +1063,7 @@ class Zombie {
       if (this._jumpT >= this._jumpDur) {
         this.state = 'chase';
         this._chaseNoRangeT = 0;
-        this.playClip(this.chaseClip(), 0.12);
+        this.playClip(this.chaseClip(), 0.25);
       }
       return true;
     }
@@ -1072,7 +1091,7 @@ class Zombie {
       if (this.stateT <= 0) {
         this.state = 'chase';
         this.attackCooldown = 1.0; // a beat before the next swing
-        this.playClip(this.chaseClip(), 0.12);
+        this.playClip(this.chaseClip(), 0.25);
       }
       return true;
     }
@@ -1751,22 +1770,25 @@ class ZombieManager {
       // crossfade to tension, no 9s calm / 10s hold through the 5s
       // intermission). Boss death => boss theme ends at once.
       if (window.soundEngine && window.soundEngine.setMusicState) {
-        let bossAlive = false, near10 = 0, near12 = 0, attacking = false, aliveCount = 0;
+        let bossAlive = false, near8 = 0, near45 = 0, near12 = 0, near14 = 0, attacking = false, aliveCount = 0;
         for (const z of this.zombies) {
           if (!z.alive || z.state === 'dying') continue;
           aliveCount++;
           if (z.typeKey === 'skeleton') bossAlive = true;
           if (z.state === 'attack') attacking = true;
           const d = z.scene.position.distanceTo(this.player.position);
-          if (d < 10) near10++;
+          if (d < 8) near8++;
+          if (d < 4.5) near45++;
           if (d < 12) near12++;
+          if (d < 14) near14++;
         }
         const se = window.soundEngine;
         const nowS = performance.now() / 1000;
-        const shots = (se._gunShots || []).filter(t => nowS - t < 3).length;
+        const shots = (se._gunShots || []).filter(t => nowS - t < 2).length; // v3.48: >=3 shots/2s
         // Gunfire alone never starts battle with an empty field
         // (shooting air during intermission stays tension).
-        const combat = aliveCount > 0 && (near10 >= 4 || attacking || shots >= 6);
+        // v3.48 battle entry lowered (was >=4@10m / 6 shots/3s — only started on attack):
+        const combat = aliveCount > 0 && (near8 >= 2 || near45 >= 1 || attacking || (shots >= 3 && near14 > 0));
         if (this._musicMode === undefined) { this._musicMode = 'tension'; this._calmT = 0; }
         let force = false;
         if (aliveCount === 0) {
