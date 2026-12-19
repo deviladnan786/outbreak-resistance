@@ -42,6 +42,9 @@ class SoundEngine {
     this._voiceIdx = {}; // anti-repeat rotation per set+state
     // v3.22 — home-screen theme music (synthesized, no audio file).
     this._menuMusic = null;
+    // v3.44 — adaptive in-game music (licensed, see AUDIO_CREDITS.txt).
+    this._music = null; // {tracks:{tension|battle|boss:{src,gain}}, state, since}
+    this._musicBuffers = {};
     this._menuMusicEnabled = true;
     this.initOnInteraction();
   }
@@ -115,6 +118,65 @@ class SoundEngine {
     g.connect(this.masterGain);
     src.start();
     return true;
+  }
+
+
+  // ================================================================
+  // v3.44 — ADAPTIVE GAME MUSIC. A tension (normal), B battle (horde
+  // close), D boss (boss alive). LOW background gain (0.14) under
+  // zombie voices/gun/attack; crossfades 2.5s; ducks on gunfire.
+  // Files are 57s loops with baked crossfade loop points, loaded
+  // lazily at match start (not menu) to keep initial download small.
+  // ================================================================
+  startGameMusic() {
+    if (!this.ctx) this.ensureContext();
+    if (!this.ctx || this._music) { if (this._music) this.setMusicState('tension', true); return; }
+    const files = { tension: 'assets/audio/music_tension.mp3', battle: 'assets/audio/music_battle.mp3', boss: 'assets/audio/music_boss.mp3' };
+    this._music = { tracks: {}, state: 'tension', since: 0, master: null };
+    const master = this.ctx.createGain();
+    master.gain.setValueAtTime(this.enabled ? 0.14 : 0, this.ctx.currentTime);
+    master.connect(this.masterGain);
+    this._music.master = master;
+    for (const [name, url] of Object.entries(files)) {
+      const start = (buf) => {
+        if (!this._music) return;
+        const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(name === this._music.state ? 1 : 0, this.ctx.currentTime);
+        src.connect(g); g.connect(master); src.start();
+        this._music.tracks[name] = { src, gain: g };
+      };
+      if (this._musicBuffers[name]) start(this._musicBuffers[name]);
+      else fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+        .then(b => this.ctx.decodeAudioData(b))
+        .then(buf => { this._musicBuffers[name] = buf; start(buf); })
+        .catch(() => {});
+    }
+  }
+  setMusicState(state, force) {
+    const m = this._music; if (!m || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (!force && state === m.state) return;
+    if (!force && now - m.since < 4) return; // min hold: no flip-flop
+    m.state = state; m.since = now;
+    for (const [name, t] of Object.entries(m.tracks)) {
+      t.gain.gain.cancelScheduledValues(now);
+      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, 0.9);
+    }
+    if (m.master) m.master.gain.setTargetAtTime(this.enabled ? 0.14 : 0, now, 0.3);
+  }
+  duckMusic() {
+    const m = this._music; if (!m || !m.master || !this.ctx) return;
+    const now = this.ctx.currentTime, base = this.enabled ? 0.14 : 0;
+    m.master.gain.cancelScheduledValues(now);
+    m.master.gain.setTargetAtTime(base * 0.55, now, 0.03);
+    m.master.gain.setTargetAtTime(base, now + 0.25, 0.35);
+  }
+  stopGameMusic() {
+    const m = this._music; if (!m) return; this._music = null;
+    if (!this.ctx) return; const now = this.ctx.currentTime;
+    if (m.master) m.master.gain.setTargetAtTime(0, now, 0.4);
+    setTimeout(() => { for (const t of Object.values(m.tracks)) { try { t.src.stop(); t.src.disconnect(); t.gain.disconnect(); } catch (_) {} } if (m.master) m.master.disconnect(); }, 1600);
   }
 
   // v3.43: old background ambient/groan loop REMOVED (Zakariya: game
@@ -243,6 +305,9 @@ class SoundEngine {
     const m = this._menuMusic;
     if (!m) return;
     this._menuMusic = null;
+    // v3.44 — adaptive in-game music (licensed, see AUDIO_CREDITS.txt).
+    this._music = null; // {tracks:{tension|battle|boss:{src,gain}}, state, since}
+    this._musicBuffers = {};
     if (m.timer) clearInterval(m.timer);
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
@@ -489,6 +554,7 @@ class SoundEngine {
   // Gunshot: real M4A1 recording. (The game calls playShoot(); playGunfire
   // is the old name — both now play the real sample.)
   playShoot() {
+    this.duckMusic();
     if (this.playSample('gunshot', 0.9)) return;
     this.playGunfireSynth();
   }

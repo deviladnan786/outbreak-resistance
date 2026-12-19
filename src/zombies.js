@@ -215,8 +215,10 @@ const ZOMBIE_CLIPS = {
   // prisoner shambles with 'walk_zombie' (Zombie Walking), the
   // zombiegirl creeps with 'walk_creeping' (Creeping Zombie Walk) —
   // 'charge' was REMOVED (never asked for, explicitly rejected).
-  hit_reaction: 'hit_reaction.fbx',
-  head_hit: 'head_hit.fbx',
+  // v3.44: hit_reaction/head_hit REMOVED for zombies — they are human
+  // Shooter-Pack clips; on a zombie they read as a gun-holding pose for
+  // ~1s (Zakariya playtest). Zombies use their own hit clips only.
+  // (Files stay on disk; player.js loads its own copies for Leon.)
   shoulder_hit_fall: 'shoulder_hit_fall.fbx',
   groin_hit: 'groin_hit.fbx',
   zombie_dying: 'zombie_dying.fbx',
@@ -237,8 +239,8 @@ const ZOMBIE_CLIPS = {
   // never give a shared clip to the walker. NO kip_up for the walker
   // (kip_up is boss-only, skeleton only); after a fall he resumes his
   // chase clip like the other non-boss zombies.
-  hit_reaction_revenant: 'hit_reaction_revenant.fbx',
-  head_hit_revenant: 'head_hit_revenant.fbx',
+  // v3.44: hit_reaction_revenant/head_hit_revenant also removed (same
+  // gun-pose source clips retargeted onto the walker).
   shoulder_hit_fall_revenant: 'shoulder_hit_fall_revenant.fbx',
   groin_hit_revenant: 'groin_hit_revenant.fbx',
   zombie_dying_revenant: 'zombie_dying_revenant.fbx',
@@ -465,8 +467,8 @@ class Zombie {
     // so he only ever plays his own retargeted clips. NO kip_up for the
     // walker (boss-only); after a fall he resumes his chase clip.
     const sharedExtra = this.typeKey === 'walker' ?
-      ['hit_reaction_revenant', 'head_hit_revenant', 'shoulder_hit_fall_revenant', 'groin_hit_revenant', 'zombie_dying_revenant', 'zombie_biting_revenant', 'dying_lying_revenant'] :
-      ['hit_reaction', 'head_hit', 'shoulder_hit_fall', 'groin_hit', 'zombie_dying', 'zombie_biting', 'dying_lying', 'kip_up'];
+      ['shoulder_hit_fall_revenant', 'groin_hit_revenant', 'zombie_dying_revenant', 'zombie_biting_revenant', 'dying_lying_revenant'] :
+      ['shoulder_hit_fall', 'groin_hit', 'zombie_dying', 'zombie_biting', 'dying_lying', 'kip_up'];
     // v3.22b — boss extras: his alternate attack ('slam'), his roar
     // clip (spot roar + enrage roar), the shared 'run' clip (enrage
     // run), and the 'jump' clip slot (Mixamo "Mutant Jumping" — wired
@@ -481,10 +483,45 @@ class Zombie {
       if (clip) this.actions[clipName] = this.mixer.clipAction(clip);
     }
     this.activeAction = null;
+    // v3.44 — GROUNDED LOCOMOTION (SPEED RULE, same as Leon): ground
+    // speed comes from the clip's MEASURED natural speed (Blender,
+    // hips travel / duration, 2026-12-20): walk 0.34, walk_zombie
+    // 0.53, walk_creeping 0.32, run 3.10, crawl 0.44 m/s. Zombie move
+    // speeds (0.95-1.6) were 2-5x the clips' natural stride, so legs
+    // could not keep up and zombies looked like floating/sliding.
+    // Fix: chase/crawl action timeScale = moveSpeed / naturalSpeed.
+    // Per-zombie variety (0.92-1.12) scales BOTH speed and clip rate,
+    // so feet stay planted at any rhythm. Mixer itself stays 1.0 so
+    // attack/hit/death timing is exact.
+    this._speedVariety = 0.92 + Math.random() * 0.2;
+    this._crawlHitSlowT = 0;
+    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44 };
+    const bodyS = this.cfg.scale || 1;
+    const chaseAct = this.actions[this.cfg.chase];
+    if (chaseAct && NATURAL[this.cfg.chase]) {
+      chaseAct.timeScale = (this.cfg.speed * this._speedVariety) / (NATURAL[this.cfg.chase] * bodyS);
+    }
+    const crawlAct = this.actions[this.cfg.crawl];
+    if (crawlAct && NATURAL[this.cfg.crawl]) {
+      crawlAct.timeScale = (this.cfg.speed * 0.4 * this._speedVariety) / (NATURAL[this.cfg.crawl] * bodyS);
+    }
+    if (this.actions['run'] && this.cfg.chase !== 'run') {
+      this.actions['run'].timeScale = 2.2 / NATURAL.run; // boss enrage run
+    }
+    this.mixer.timeScale = 1;
     this.playClip(this.cfg.chase, 0.1);
-    // WALK VARIETY: each zombie animates at a slightly different rhythm
-    // (0.92–1.12x) so same-clip zombies never march in lockstep.
-    this.mixer.timeScale = 0.92 + Math.random() * 0.2;
+    // v3.44 — CONTACT SHADOW: soft dark disc under the zombie so it
+    // reads planted on the ground even where the moon shadow is faint.
+    // Counter-scaled like the hitbox; follows via scene root (x/z only,
+    // y pinned just above ground in update()).
+    const shGeo = new THREE.CircleGeometry(this.cfg.radius * 1.15, 20);
+    const shMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false });
+    this._contactShadow = new THREE.Mesh(shGeo, shMat);
+    this._contactShadow.rotation.x = -Math.PI / 2;
+    this._contactShadow.scale.set(this._invScale, this._invScale, 1);
+    this._contactShadow.position.set(0, 0.02 * this._invScale, 0);
+    this._contactShadow.renderOrder = 1;
+    this.scene.add(this._contactShadow);
     // BOSS SPOT ROAR + ENRAGE (v3.22b): the skeleton roars when he
     // SPOTS the player (within ~15m, in his forward arc) — NOT on
     // spawn. _spotRoared makes it once per boss. If he walks ~6s
@@ -519,7 +556,9 @@ class Zombie {
     return this.crawling ? this.cfg.crawl : this.cfg.chase;
   }
   speedNow() {
-    return this.crawling ? this.cfg.speed * 0.4 : this.cfg.speed;
+    let v = (this.crawling ? this.cfg.speed * 0.4 : this.cfg.speed) * (this._speedVariety || 1);
+    if (this._crawlHitSlowT > 0) v *= 0.35; // shot while crawling: brief slow, stays down
+    return v;
   }
 
   // ---- BOSS SPOT ROAR + ENRAGE (v3.22b, skeleton only) ----
@@ -640,7 +679,7 @@ class Zombie {
   // A stumble: brief knock-down, then either stand back up (recover) or
   // drop into crawl (when the crawl threshold was crossed).
   startStumble(toCrawl) {
-    if (this.state === 'dying' || this.state === 'stumble') return;
+    if (this.state === 'dying' || this.state === 'stumble' || this.crawling) return;
     this.state = 'stumble';
     this.stateT = 0.6;
     this._stumbleToCrawl = !!toCrawl;
@@ -749,18 +788,19 @@ class Zombie {
     // every hit. The walker uses his own retargeted clips (shared clips
     // collapse him). relY is the hit height above the zombie's feet
     // (default 1.2 = chest when the caller has no ray hit point, e.g. melee).
+    // v3.44 — CRAWLER STAYS DOWN: a crawling zombie never stands up
+    // when shot. No standing hit clip; brief slow in crawl pose only.
+    // Only death changes its state.
+    if (this.crawling) { this._crawlHitSlowT = 0.35; return; }
     const relY = (hitY !== undefined && hitY !== null) ? hitY - this.scene.position.y : 1.2;
-    const headClip = isWalker ? 'head_hit_revenant' : 'head_hit';
-    const reactClip = isWalker ? 'hit_reaction_revenant' : 'hit_reaction';
     // v3.22: zone bands scale with body height (boss: head >1.98m,
     // upper 1.32–1.98m, groin 0.66–1.32m — his real proportions).
     if (relY > this.headshotY) {
-      // HEAD: the 'head_hit' reaction (hands to the head, staggers back).
-      // NOT HP-gated — a headshot always flinches.
+      // HEAD: zombie's OWN hit clip (v3.44 — head_hit was a human
+      // shooter clip, gun-hold pose). NOT HP-gated.
       this.state = 'hit';
       this.stateT = 0.4;
-      if (this.actions[headClip]) this.playClip(headClip, 0.06);
-      else this.playClip(this.cfg.hit, 0.06);
+      this.playClip(this.cfg.hit, 0.06);
       return;
     }
     if (relY >= this.upperY) {
@@ -793,11 +833,9 @@ class Zombie {
       this.state = 'hit';
       this.stateT = 0.4;
       this._hitAlt++;
-      if (this._hitAlt % 2 === 1 && this.actions[reactClip]) {
-        this.playClip(reactClip, 0.06);
-      } else {
-        this.playClip(this.cfg.hit, 0.06);
-      }
+      // v3.44: always the zombie's own hit clip (hit_reaction was a
+      // human shooter clip — gun-holding pose, removed).
+      this.playClip(this.cfg.hit, 0.06);
     }
     // else: no reaction, no stun — the zombie keeps walking.
   }
@@ -846,8 +884,21 @@ class Zombie {
         const y = this._tmpClampV.y - this.scene.position.y;
         if (y < minFootY) minFootY = y;
       }
-      const lift = Math.max(0, 0.02 - minFootY);
-      this.scene.position.y = lift;
+      // v3.44: smooth + cap the lift while chasing so a dipping foot
+      // doesn't pop the whole body up (floating bob). Non-chase states
+      // (hit/fall clips that sink deep) keep the full lift.
+      let lift = Math.max(0, 0.02 - minFootY);
+      if (this.state === 'chase' || this.state === 'attack') lift = Math.min(lift, 0.08);
+      const prevY = this.scene.position.y || 0;
+      this.scene.position.y = prevY + (lift - prevY) * Math.min(1, dt * 12);
+    }
+    if (this._crawlHitSlowT > 0) this._crawlHitSlowT -= dt;
+    if (this._contactShadow) {
+      // Pin disc to ground (counter the body lift), stretch when crawling.
+      this._contactShadow.position.y = (0.02 - this.scene.position.y) * this._invScale;
+      const stretch = this.crawling ? 1.7 : 1;
+      this._contactShadow.scale.set(this._invScale, this._invScale * stretch, 1);
+      this._contactShadow.material.opacity = this.state === 'dying' ? 0.25 : 0.42;
     }
 
     // Attack cooldown ticks down so swings have a readable gap.
@@ -1679,6 +1730,20 @@ class ZombieManager {
           if (vol > 0.02) entries.push({ zombie: z, typeKey: z.typeKey, volume: vol });
         }
         window.soundEngine.syncZombieGroans(entries);
+      }
+      // v3.44 — adaptive music state from live combat: boss alive ->
+      // boss theme; horde close (>=3 within 9m or any within 5m) ->
+      // battle; otherwise tension. Audio engine crossfades + holds.
+      if (window.soundEngine && window.soundEngine.setMusicState) {
+        let bossAlive = false, near = 0, veryNear = false;
+        for (const z of this.zombies) {
+          if (!z.alive || z.state === 'dying') continue;
+          if (z.typeKey === 'skeleton') bossAlive = true;
+          const d = z.scene.position.distanceTo(this.player.position);
+          if (d < 9) near++;
+          if (d < 5) veryNear = true;
+        }
+        window.soundEngine.setMusicState(bossAlive ? 'boss' : (near >= 3 || veryNear) ? 'battle' : 'tension');
       }
     }
 

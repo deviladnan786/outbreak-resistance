@@ -179,6 +179,9 @@ class OutbreakGame {
     // groan loop in game — only per-zombie voices + essential SFX.
     if (window.soundEngine) {
       if (window.soundEngine.stopMenuMusic) window.soundEngine.stopMenuMusic(0.25);
+      // v3.44: adaptive licensed music starts with the match (low
+      // background under voices/gun; state driven by zombie manager).
+      if (window.soundEngine.startGameMusic) window.soundEngine.startGameMusic();
     }
     // CrazyGames: the player is now in a playable state.
     this._sdkGameplayStart();
@@ -549,6 +552,7 @@ class OutbreakGame {
   // Player died: stop the swarm, show the game-over overlay with run stats
   onPlayerDeath() {
     this.isPaused = true;
+    if (window.soundEngine && window.soundEngine.stopGameMusic) window.soundEngine.stopGameMusic();
     this._sdkGameplayStop(); // v3.22: the gameplay session ends here
     const over = document.getElementById('gameover-overlay');
     if (over) {
@@ -614,6 +618,7 @@ class OutbreakGame {
     if (window.soundEngine && window.soundEngine.stopAllZombieVoices) {
       window.soundEngine.stopAllZombieVoices();
     }
+    if (window.soundEngine && window.soundEngine.startGameMusic) window.soundEngine.startGameMusic();
     zm.hitMeshes.length = 0;
     zm.toSpawn.length = 0;
     for (const v of zm.xpVials) zm.scene.remove(v.mesh);
@@ -645,6 +650,7 @@ class OutbreakGame {
     if (this.extracted || this.zombieManager.gameOver) return;
     this.extracted = true;
     this.isPaused = true;
+    if (window.soundEngine && window.soundEngine.stopGameMusic) window.soundEngine.stopGameMusic();
     this._sdkGameplayStop(); // v3.22: the gameplay session ends here
     const over = document.getElementById('gameover-overlay');
     if (over) {

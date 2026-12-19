@@ -19,3 +19,15 @@ Other SFX: SoundBible CC-BY 3.0 (attribution required; credit line:
 
 v3.43: old background ambient/groan loop (ambient_drone.mp3) removed;
 no background music in game, only per-zombie voices + SFX.
+
+v3.44 — adaptive background music (low under voices/gun, crossfading):
+- music_tension.mp3 — "Darkened ICU Corridor", Code Black Ward by
+  breathinghuman (itch.io). Licence: free + commercial games/apps,
+  attribution optional, no standalone redistribution. AI-generated
+  per source page. Edited: 57s loop, baked crossfade, 96kbps.
+- music_battle.mp3 — HORR-BATL-01 battle loop, DK-Corp Free Game
+  Music Sampler (itch.io). Licence: royalty-free, commercial games,
+  no attribution, no resale/Content ID. AI-generated per source page.
+- music_boss.mp3 — "Patient Zero Abomination", Code Black Ward by
+  breathinghuman (same licence as tension).
+States: tension = normal, battle = horde close, boss = boss alive.
