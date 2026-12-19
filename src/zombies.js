@@ -127,16 +127,18 @@ const ZOMBIE_TYPES = {
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
     file: 'assets/zombies/fbx/prisoner.fbx',
-    speed: 1.65, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
-    crawlSpeed: 0.32, // v3.49 keep crawl as before (chase speed no longer drives it)
-    chase: 'run', // v3.49 fast zombie RUN clip (natural 3.10 m/s) at 0.53x — fast + smooth shoulders, feet planted attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    speed: 0.80, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    crawlSpeed: 0.32,
+    // v3.50 REVERT: run clip at 0.53x read as slow-motion (Zakariya
+    // rejected) — back to v3.48 walk_zombie (natural 0.53) at ~1.51x.
+    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   },
   zombiegirl: {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
     speed: 0.72, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     crawlSpeed: 0.24,
-    chase: 'walk_zombie', // v3.49 faster zombie-walk clip (natural 0.53) at 1.36x, was creeping 0.32 slow attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl', // v3.49 walk_zombie 1.36x
     attackWindup: 0.4, attackDur: 0.85
   },
   // --- fast (sprinter role) ---
