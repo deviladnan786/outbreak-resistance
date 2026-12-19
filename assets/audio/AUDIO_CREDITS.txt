@@ -1,6 +1,6 @@
 OUTBREAK: RESISTANCE — audio credits
 =====================================
-Zombie voices (v3.42): generated with Stable Audio (free plan).
+Zombie voices (v3.42, per-zombie mixing v3.43): generated with Stable Audio (free plan).
 Stable Audio licence: commercial use permitted on all plans including
 Free, explicitly including embedded audio assets in video games.
 Files: zombie_common_idle1/2, zombie_common_attack, zombie_common_death,
@@ -15,5 +15,7 @@ Other SFX: SoundBible CC-BY 3.0 (attribution required; credit line:
 - player_hurt.mp3    — "Groan And Grunt" by SoundBible.com (author: Mike Koenig)
 - gunshot.mp3        — "M4A1 Single" by Kibblesbob, SoundBible.com
 - hit_tick.mp3       — "Button Click" by SoundBible.com (author: Mike Koenig)
-- ambient_drone.mp3  — "Horror Ambiance" by Mike Koenig, SoundBible.com
 - melee_punch.mp3    — "Boxing Punches" by SoundBible.com (author: Mike Koenig)
+
+v3.43: old background ambient/groan loop (ambient_drone.mp3) removed;
+no background music in game, only per-zombie voices + SFX.

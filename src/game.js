@@ -175,10 +175,10 @@ class OutbreakGame {
       setTimeout(() => screen.classList.add('gone'), 650);
     }
     this.isPaused = false;
-    // Music: menu theme out, in-game ambient drone in.
+    // v3.43: menu music OUT at game start, and NO background ambient/
+    // groan loop in game — only per-zombie voices + essential SFX.
     if (window.soundEngine) {
-      if (window.soundEngine.stopMenuMusic) window.soundEngine.stopMenuMusic();
-      if (window.soundEngine.startAmbient) window.soundEngine.startAmbient();
+      if (window.soundEngine.stopMenuMusic) window.soundEngine.stopMenuMusic(0.25);
     }
     // CrazyGames: the player is now in a playable state.
     this._sdkGameplayStart();
@@ -611,6 +611,9 @@ class OutbreakGame {
       if (z.scene) zm.scene.remove(z.scene);
     }
     zm.zombies.length = 0; // shared reference with game.zombies
+    if (window.soundEngine && window.soundEngine.stopAllZombieVoices) {
+      window.soundEngine.stopAllZombieVoices();
+    }
     zm.hitMeshes.length = 0;
     zm.toSpawn.length = 0;
     for (const v of zm.xpVials) zm.scene.remove(v.mesh);

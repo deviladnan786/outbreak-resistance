@@ -719,7 +719,7 @@ class Zombie {
         this.deathT = Math.min(clipDur + 0.8, 4.0);
         this.playOnce(this.cfg.death, 0.08);
       }
-      if (window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath(this.typeKey);
+      if (window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath(this.typeKey, this);
       this.manager.onZombieKilled(this);
       return;
     }
@@ -1652,30 +1652,33 @@ class ZombieManager {
       const z = this.zombies[i];
       const keep = z.update(dt, this.player, this.zombies, this.environment);
       if (!keep) {
+        if (window.soundEngine && window.soundEngine.stopZombieVoice) {
+          window.soundEngine.stopZombieVoice(z);
+        }
         // Remove its meshes from the raycast list
         this.hitMeshes = this.hitMeshes.filter((m) => m.userData.zombie !== z);
         this.zombies.splice(i, 1);
       }
     }
 
-    // Proximity groans: every few seconds the NEAREST zombie groans, and
-    // the closer it is, the louder it gets — so the player hears the horde
-    // closing in. (Volume 1 at 2m, fading to 0 past ~20m.)
-    this._groanTimer = (this._groanTimer === undefined ? 2.0 : this._groanTimer) - dt;
-    if (this._groanTimer <= 0) {
-      this._groanTimer = 2.5 + Math.random() * 1.5;
-      // Loudest audible zombie wins; boss audible from farther (~38m)
-      // than common/girl (~20m). Dead/dying zombies stay silent.
-      let nearest = null, bestVol = 0;
-      for (const z of this.zombies) {
-        if (!z.alive || z.state === 'dying') continue;
-        const d = z.scene.position.distanceTo(this.player.position);
-        const range = z.typeKey === 'skeleton' ? 36 : 18;
-        const vol = Math.max(0, 1 - (d - 2) / range);
-        if (vol > bestVol) { bestVol = vol; nearest = z; }
-      }
-      if (nearest && window.soundEngine && window.soundEngine.playGroan) {
-        window.soundEngine.playGroan(bestVol, nearest.typeKey);
+    // v3.43 — PER-ZOMBIE GROANS: every zombie groans with its own
+    // voice, volume by ITS OWN distance (near = loud, far = faint,
+    // boss audible from farther ~38m vs common/girl ~20m). All nearby
+    // zombies are heard at once; audio engine caps to loudest 8.
+    // Dead/dying zombies are excluded (death voice once, then silent).
+    this._groanSyncT = (this._groanSyncT === undefined ? 0 : this._groanSyncT) - dt;
+    if (this._groanSyncT <= 0) {
+      this._groanSyncT = 0.12;
+      if (window.soundEngine && window.soundEngine.syncZombieGroans) {
+        const entries = [];
+        for (const z of this.zombies) {
+          if (!z.alive || z.state === 'dying') continue;
+          const d = z.scene.position.distanceTo(this.player.position);
+          const range = z.typeKey === 'skeleton' ? 36 : 18;
+          const vol = Math.max(0, Math.min(1, 1 - (d - 2) / range));
+          if (vol > 0.02) entries.push({ zombie: z, typeKey: z.typeKey, volume: vol });
+        }
+        window.soundEngine.syncZombieGroans(entries);
       }
     }
 

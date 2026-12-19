@@ -24,8 +24,7 @@ const AUDIO_SAMPLES = {
   girlIdle2: 'assets/audio/zombie_girl_idle2.mp3',
   girlAttack: 'assets/audio/zombie_girl_attack.mp3',
   girlDeath: 'assets/audio/zombie_girl_death.mp3',
-  punch: 'assets/audio/melee_punch.mp3',
-  ambient: 'assets/audio/ambient_drone.mp3'
+  punch: 'assets/audio/melee_punch.mp3'
 };
 
 class SoundEngine {
@@ -34,7 +33,7 @@ class SoundEngine {
     this.enabled = true;
     this.masterGain = null;
     this.buffers = {}; // name -> AudioBuffer (decoded real samples)
-    this._ambientStarted = false;
+    this._zombieVoices = new Map(); // v3.43: zombie -> {src, gain} looping idle groan
     this._voiceSets = {
       common: { idle: ['commonIdle1', 'commonIdle2'], attack: ['commonAttack'], death: ['commonDeath'] },
       boss: { idle: ['bossIdle1', 'bossIdle2'], attack: ['bossAttack'], death: ['bossDeath'] },
@@ -59,7 +58,15 @@ class SoundEngine {
     this.ctx = new AudioContext();
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.setValueAtTime(0.35, this.ctx.currentTime);
-    this.masterGain.connect(this.ctx.destination);
+    // v3.43: limiter so many simultaneous zombie voices don't clip.
+    const comp = this.ctx.createDynamicsCompressor();
+    comp.threshold.setValueAtTime(-18, this.ctx.currentTime);
+    comp.knee.setValueAtTime(18, this.ctx.currentTime);
+    comp.ratio.setValueAtTime(8, this.ctx.currentTime);
+    comp.attack.setValueAtTime(0.003, this.ctx.currentTime);
+    comp.release.setValueAtTime(0.25, this.ctx.currentTime);
+    this.masterGain.connect(comp);
+    comp.connect(this.ctx.destination);
     this.loadSamples();
     return this.ctx;
   }
@@ -68,10 +75,10 @@ class SoundEngine {
     const unlock = () => {
       if (!this.ctx) {
         this.ensureContext();
-        // v3.22: on the menu, start the theme music (not the in-game
-        // ambient drone — that starts when the match starts).
+        // Menu theme only on the menu. v3.43: NO background music /
+        // ambient groan loop in game — only per-zombie voices + SFX.
         if (!window.game || !window.game._matchStarted) this.startMenuMusic();
-        else this.startAmbient();
+        else this.stopMenuMusic(0.2);
       }
       if (this.ctx.state === 'suspended') {
         this.ctx.resume();
@@ -110,24 +117,10 @@ class SoundEngine {
     return true;
   }
 
-  // Dark horror ambient drone, looped quietly underneath everything.
-  startAmbient() {
-    if (this._ambientStarted || !this.ctx) return;
-    this._ambientStarted = true;
-    const tryStart = () => {
-      const buf = this.buffers['ambient'];
-      if (!buf) { setTimeout(tryStart, 500); return; }
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.22, this.ctx.currentTime);
-      src.connect(g);
-      g.connect(this.masterGain);
-      src.start();
-    };
-    tryStart();
-  }
+  // v3.43: old background ambient/groan loop REMOVED (Zakariya: game
+  // start par purani groan/music nahi chahiye). Kept as a no-op so any
+  // stale caller can never restart it.
+  startAmbient() { /* removed in v3.43 */ }
 
   // ================================================================
   // v3.22 — HOME SCREEN THEME MUSIC (fully synthesized, no audio file,
@@ -295,41 +288,84 @@ class SoundEngine {
     return set[i];
   }
 
-  // Idle groan; volume scales with distance (computed by caller,
-  // boss audible from farther). One signature voice per type.
-  playGroan(volume, typeKey) {
-    if (!this.ctx || !this.enabled) return;
-    const v = Math.max(0, Math.min(1, volume));
-    if (v < 0.05) return;
-    this.playSample(this._nextVoice(typeKey, 'idle'), v * 0.9);
-  }
-
-  // Player hurt grunt (real recording) when a zombie's attack lands.
-  playHurt() {
-    if (!this.playSample('hurt', 0.9)) {
-      // synth fallback: low pained thud
-      if (!this.ctx || !this.enabled) return;
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.exponentialRampToValueAtTime(60, now + 0.2);
-      gain.gain.setValueAtTime(0.3, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.connect(gain); gain.connect(this.masterGain);
-      osc.start(now); osc.stop(now + 0.25);
+  // ================================================================
+  // v3.43 — PER-ZOMBIE VOICES. Every zombie has its OWN looping idle
+  // groan node with its own gain (volume by ITS distance to player),
+  // so all nearby zombies are heard simultaneously. Attack/death are
+  // independent one-shot sources: one zombie attacking never stops
+  // another zombie's groan or attack. Death stops only that zombie.
+  // ================================================================
+  syncZombieGroans(entries) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Nearest/loudest 8 only, so a big horde doesn't turn to mud.
+    const audible = (entries || [])
+      .filter((e) => e && e.zombie && e.volume > 0.02)
+      .sort((x, y) => y.volume - x.volume)
+      .slice(0, 8);
+    const keep = new Set(audible.map((e) => e.zombie));
+    // Stop groans for zombies no longer audible / dead / removed.
+    for (const [zombie, node] of Array.from(this._zombieVoices.entries())) {
+      if (!keep.has(zombie)) this._stopZombieGroan(zombie, node);
+    }
+    for (const e of audible) {
+      let node = this._zombieVoices.get(e.zombie);
+      if (!node) {
+        const name = this._nextVoice(e.typeKey, 'idle');
+        const buf = this.buffers[name];
+        if (!buf) continue; // sample still loading; retry next sync
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0, now);
+        src.connect(gain);
+        gain.connect(this.masterGain);
+        // Random start offset so zombies don't groan in unison.
+        try { src.start(0, Math.random() * Math.max(0, buf.duration - 0.5)); }
+        catch (_) { src.start(); }
+        node = { src, gain };
+        this._zombieVoices.set(e.zombie, node);
+      }
+      const target = this.enabled ? Math.min(1, e.volume) * 0.65 : 0;
+      node.gain.gain.setTargetAtTime(target, now, 0.15);
     }
   }
 
-  // Attack voice for this zombie's type, when its swing starts.
+  _stopZombieGroan(zombie, node) {
+    node = node || this._zombieVoices.get(zombie);
+    if (!node) return;
+    this._zombieVoices.delete(zombie);
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      node.gain.gain.cancelScheduledValues(now);
+      node.gain.gain.setTargetAtTime(0, now, 0.05);
+      node.src.stop(now + 0.25);
+    } catch (_) { /* already stopped */ }
+    setTimeout(() => { try { node.src.disconnect(); node.gain.disconnect(); } catch (_) {} }, 400);
+  }
+
+  stopZombieVoice(zombie) { this._stopZombieGroan(zombie); }
+
+  stopAllZombieVoices() {
+    for (const zombie of Array.from(this._zombieVoices.keys())) {
+      this._stopZombieGroan(zombie);
+    }
+  }
+
+  // Legacy single-groan entry point — retired in v3.43 (it was the bug:
+  // only the nearest zombie ever groaned). Kept as no-op.
+  playGroan() { /* replaced by syncZombieGroans */ }
+
+  // Attack voice for THIS zombie; independent source, others keep going.
   playZombieAttack(typeKey) {
     this.playSample(this._nextVoice(typeKey, 'attack'), 0.85);
   }
 
-  // Death voice once; caller marks zombie dying so idle groans stop
-  // for it and it stays fully silent afterwards.
-  playZombieDeath(typeKey) {
+  // Death voice once; stops ONLY this zombie's groan, then it is silent.
+  playZombieDeath(typeKey, zombie) {
+    if (zombie) this._stopZombieGroan(zombie);
     this.playSample(this._nextVoice(typeKey, 'death'), 0.9);
   }
 
