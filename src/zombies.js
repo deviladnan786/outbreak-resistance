@@ -127,14 +127,16 @@ const ZOMBIE_TYPES = {
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
     file: 'assets/zombies/fbx/prisoner.fbx',
-    speed: 0.80, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
-    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    speed: 1.65, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    crawlSpeed: 0.32, // v3.49 keep crawl as before (chase speed no longer drives it)
+    chase: 'run', // v3.49 fast zombie RUN clip (natural 3.10 m/s) at 0.53x — fast + smooth shoulders, feet planted attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   },
   zombiegirl: {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
-    speed: 0.48, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
-    chase: 'walk_creeping', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    speed: 0.72, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
+    crawlSpeed: 0.24,
+    chase: 'walk_zombie', // v3.49 faster zombie-walk clip (natural 0.53) at 1.36x, was creeping 0.32 slow attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.4, attackDur: 0.85
   },
   // --- fast (sprinter role) ---
@@ -173,9 +175,9 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 0.52, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    speed: 0.78, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
     crawlSpeed: 0.66, // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
-    chase: 'walk', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl', // v3.49 walk_zombie 1.47x
     attackWindup: 0.45, attackDur: 0.9
   }
 };
@@ -304,7 +306,7 @@ const DEFERRED_TYPES = ['parasite', 'skeleton', 'romero'];
 // needed by a wave-1 zombie — incl. 'lunge', which the constructor
 // builds for EVERY zombie as the crawl-attack fallback, and 'walk',
 // which the boss now uses as his chase clip (loaded at match start).
-const DEFERRED_CLIPS = new Set(['run', 'hit_feral', 'death_feral', 'slam', 'sweep', 'roar', 'death_brute', 'kip_up', 'jump']);
+const DEFERRED_CLIPS = new Set(['hit_feral', 'death_feral', 'slam', 'sweep', 'roar', 'death_brute', 'kip_up', 'jump']);
 const WAVE1_CLIPS = Object.keys(ZOMBIE_CLIPS).filter((c) => !DEFERRED_CLIPS.has(c));
 
 // Mixed waves — never a single type. Shamblers from wave 1, the fast
