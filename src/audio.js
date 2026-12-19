@@ -123,10 +123,12 @@ class SoundEngine {
 
   // ================================================================
   // v3.44 — ADAPTIVE GAME MUSIC. A tension (normal), B battle (horde
-  // close), D boss (boss alive). LOW background gain (0.14) under
-  // zombie voices/gun/attack; crossfades 2.5s; ducks on gunfire.
-  // Files are 57s loops with baked crossfade loop points, loaded
-  // lazily at match start (not menu) to keep initial download small.
+  // close), boss (boss alive). LOW background gain under zombie
+  // voices/gun/attack; crossfades; ducks on gunfire. Files are loops
+  // with baked crossfade loop points (tension/battle 57s; v3.47 boss =
+  // Pro 4 symphonic metal, 52s seamless loop, no sudden end — loops
+  // while boss alive, stops on boss death -> battle/tension per
+  // zombies.js v3.46 logic), loaded lazily at match start.
   // ================================================================
   startGameMusic() {
     if (!this.ctx) this.ensureContext();

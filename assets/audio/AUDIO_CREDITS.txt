@@ -28,6 +28,11 @@ v3.44 — adaptive background music (low under voices/gun, crossfading):
 - music_battle.mp3 — HORR-BATL-01 battle loop, DK-Corp Free Game
   Music Sampler (itch.io). Licence: royalty-free, commercial games,
   no attribution, no resale/Content ID. AI-generated per source page.
-- music_boss.mp3 — "Patient Zero Abomination", Code Black Ward by
-  breathinghuman (same licence as tension).
-States: tension = normal, battle = horde close, boss = boss alive.
+- music_boss.mp3 — v3.47: "Boss Battle #2 [Symphonic Metal]" by
+  nene, OpenGameArt (https://opengameart.org/content/boss-battle-2-symphonic-metal).
+  Licence: CC0 (public domain, commercial use, no attribution
+  required). Edited: 52s seamless loop (4s baked crossfade at loop
+  point, no sudden end), loudness-matched -14.44 LUFS, 96kbps.
+  (Replaced v3.44 "Patient Zero Abomination" Code Black Ward track.)
+States: tension = normal, battle = horde close, boss = boss alive
+(loops until boss dies; then battle if zombies remain, else tension).
