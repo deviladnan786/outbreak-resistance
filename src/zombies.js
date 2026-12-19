@@ -719,7 +719,7 @@ class Zombie {
         this.deathT = Math.min(clipDur + 0.8, 4.0);
         this.playOnce(this.cfg.death, 0.08);
       }
-      if (window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath();
+      if (window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath(this.typeKey);
       this.manager.onZombieKilled(this);
       return;
     }
@@ -1106,7 +1106,7 @@ class Zombie {
       } else {
         this.playClip(atkClip, 0.08);
       }
-      if (window.soundEngine && window.soundEngine.playZombieAttack) window.soundEngine.playZombieAttack();
+      if (window.soundEngine && window.soundEngine.playZombieAttack) window.soundEngine.playZombieAttack(this.typeKey);
     }
     return true;
   }
@@ -1664,14 +1664,18 @@ class ZombieManager {
     this._groanTimer = (this._groanTimer === undefined ? 2.0 : this._groanTimer) - dt;
     if (this._groanTimer <= 0) {
       this._groanTimer = 2.5 + Math.random() * 1.5;
-      let nearest = null, nearestD = Infinity;
+      // Loudest audible zombie wins; boss audible from farther (~38m)
+      // than common/girl (~20m). Dead/dying zombies stay silent.
+      let nearest = null, bestVol = 0;
       for (const z of this.zombies) {
         if (!z.alive || z.state === 'dying') continue;
         const d = z.scene.position.distanceTo(this.player.position);
-        if (d < nearestD) { nearestD = d; nearest = z; }
+        const range = z.typeKey === 'skeleton' ? 36 : 18;
+        const vol = Math.max(0, 1 - (d - 2) / range);
+        if (vol > bestVol) { bestVol = vol; nearest = z; }
       }
       if (nearest && window.soundEngine && window.soundEngine.playGroan) {
-        window.soundEngine.playGroan(Math.max(0, 1 - (nearestD - 2) / 18));
+        window.soundEngine.playGroan(bestVol, nearest.typeKey);
       }
     }
 

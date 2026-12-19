@@ -1,7 +1,8 @@
 /**
  * Audio Engine (Web Audio API) — REAL recorded sounds + procedural fallback.
- * Real MP3 samples live in assets/audio/ (SoundBible CC-BY 3.0 + one public
- * domain groan; see assets/audio/AUDIO_CREDITS.txt). Samples are fetched
+ * Real MP3 samples live in assets/audio/ (zombie voices: Stable Audio,
+ * commercial licence incl. games; other SFX SoundBible CC-BY 3.0 — see
+ * assets/audio/AUDIO_CREDITS.txt). Samples are fetched
  * and decoded into buffers on first user interaction (autoplay policy).
  * If a sample fails to load, the method falls back to the old synth so the
  * game never goes silent.
@@ -10,11 +11,19 @@ const AUDIO_SAMPLES = {
   gunshot: 'assets/audio/gunshot.mp3',
   hitTick: 'assets/audio/hit_tick.mp3',
   hurt: 'assets/audio/player_hurt.mp3',
-  zombieAttack: 'assets/audio/zombie_attack.mp3',
-  zombieDeath: 'assets/audio/zombie_death.mp3',
-  groan1: 'assets/audio/zombie_groan1.mp3',
-  groan2: 'assets/audio/zombie_groan2.mp3',
-  groan3: 'assets/audio/zombie_groan3.mp3',
+  // v3.42 — per-type zombie voices (ear-passed set): common / boss / girl.
+  commonIdle1: 'assets/audio/zombie_common_idle1.mp3',
+  commonIdle2: 'assets/audio/zombie_common_idle2.mp3',
+  commonAttack: 'assets/audio/zombie_common_attack.mp3',
+  commonDeath: 'assets/audio/zombie_common_death.mp3',
+  bossIdle1: 'assets/audio/zombie_boss_idle1.mp3',
+  bossIdle2: 'assets/audio/zombie_boss_idle2.mp3',
+  bossAttack: 'assets/audio/zombie_boss_attack.mp3',
+  bossDeath: 'assets/audio/zombie_boss_death.mp3',
+  girlIdle1: 'assets/audio/zombie_girl_idle1.mp3',
+  girlIdle2: 'assets/audio/zombie_girl_idle2.mp3',
+  girlAttack: 'assets/audio/zombie_girl_attack.mp3',
+  girlDeath: 'assets/audio/zombie_girl_death.mp3',
   punch: 'assets/audio/melee_punch.mp3',
   ambient: 'assets/audio/ambient_drone.mp3'
 };
@@ -26,7 +35,12 @@ class SoundEngine {
     this.masterGain = null;
     this.buffers = {}; // name -> AudioBuffer (decoded real samples)
     this._ambientStarted = false;
-    this._groanNames = ['groan1', 'groan2', 'groan3'];
+    this._voiceSets = {
+      common: { idle: ['commonIdle1', 'commonIdle2'], attack: ['commonAttack'], death: ['commonDeath'] },
+      boss: { idle: ['bossIdle1', 'bossIdle2'], attack: ['bossAttack'], death: ['bossDeath'] },
+      girl: { idle: ['girlIdle1', 'girlIdle2'], attack: ['girlAttack'], death: ['girlDeath'] }
+    };
+    this._voiceIdx = {}; // anti-repeat rotation per set+state
     // v3.22 — home-screen theme music (synthesized, no audio file).
     this._menuMusic = null;
     this._menuMusicEnabled = true;
@@ -263,15 +277,31 @@ class SoundEngine {
     }
   }
 
-  // A zombie groan from the nearest zombie; volume scales with closeness
-  // (1 = right next to the player, 0 = too far to hear). Picks a random
-  // groan variant so it doesn't repeat the same file every time.
-  playGroan(volume) {
+  // Map a zombie typeKey to its voice set: skeleton = boss,
+  // zombiegirl = girl, everything else (walker/prisoner/romero/
+  // parasite) shares the common voice, like real games.
+  _voiceSet(typeKey) {
+    if (typeKey === 'skeleton' || typeKey === 'boss') return 'boss';
+    if (typeKey === 'zombiegirl' || typeKey === 'girl') return 'girl';
+    return 'common';
+  }
+
+  // Rotate variations so the same take never repeats back to back.
+  _nextVoice(typeKey, state) {
+    const set = this._voiceSets[this._voiceSet(typeKey)][state];
+    const key = this._voiceSet(typeKey) + ':' + state;
+    const i = (this._voiceIdx[key] || 0) % set.length;
+    this._voiceIdx[key] = i + 1;
+    return set[i];
+  }
+
+  // Idle groan; volume scales with distance (computed by caller,
+  // boss audible from farther). One signature voice per type.
+  playGroan(volume, typeKey) {
     if (!this.ctx || !this.enabled) return;
     const v = Math.max(0, Math.min(1, volume));
     if (v < 0.05) return;
-    const name = this._groanNames[Math.floor(Math.random() * this._groanNames.length)];
-    this.playSample(name, v * 0.9);
+    this.playSample(this._nextVoice(typeKey, 'idle'), v * 0.9);
   }
 
   // Player hurt grunt (real recording) when a zombie's attack lands.
@@ -292,14 +322,15 @@ class SoundEngine {
     }
   }
 
-  // Zombie attack snarl when a zombie starts its swing.
-  playZombieAttack() {
-    this.playSample('zombieAttack', 0.8);
+  // Attack voice for this zombie's type, when its swing starts.
+  playZombieAttack(typeKey) {
+    this.playSample(this._nextVoice(typeKey, 'attack'), 0.85);
   }
 
-  // Zombie death groan when a zombie is killed.
-  playZombieDeath() {
-    this.playSample('zombieDeath', 0.85);
+  // Death voice once; caller marks zombie dying so idle groans stop
+  // for it and it stays fully silent afterwards.
+  playZombieDeath(typeKey) {
+    this.playSample(this._nextVoice(typeKey, 'death'), 0.9);
   }
 
   playFootstep(isSprint = false) {
