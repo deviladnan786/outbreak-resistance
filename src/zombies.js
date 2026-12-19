@@ -127,11 +127,12 @@ const ZOMBIE_TYPES = {
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
     file: 'assets/zombies/fbx/prisoner.fbx',
-    speed: 0.80, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    speed: 1.35, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     crawlSpeed: 0.32,
-    // v3.50 REVERT: run clip at 0.53x read as slow-motion (Zakariya
-    // rejected) — back to v3.48 walk_zombie (natural 0.53) at ~1.51x.
-    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    // v3.51: Mixamo "Male Drunk Walk" (Zakariya circled pick) — natural
+    // ~1.15 m/s, so 1.35 m/s at ~1.17x: sach me tez, kandhe jhatke nahi,
+    // slow-motion bhi nahi (v3.49 run clip rejected for that).
+    chase: 'walk_drunk', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   },
   zombiegirl: {
@@ -177,9 +178,11 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 0.78, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    speed: 0.65, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
     crawlSpeed: 0.66, // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
-    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl', // v3.49 walk_zombie 1.47x
+    // v3.51: Mixamo "Male Injured Walk" (Zakariya circled pick) — limp
+    // chaal buddha par fit, natural ~0.52, 0.65 m/s at ~1.25x smooth.
+    chase: 'walk_injured', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   }
 };
@@ -232,6 +235,10 @@ const ZOMBIE_CLIPS = {
   kip_up: 'kip_up.fbx',
   walk_zombie: 'walk_zombie.fbx',
   walk_creeping: 'walk_creeping.fbx',
+  // v3.51 — Mixamo circled Walking clips (mixamorig9: prefix stripped
+  // to mixamorig: in Blender, scale tracks constant ~1). Wave-1 load.
+  walk_drunk: 'walk_drunk.fbx',     // Male Drunk Walk — prisoner chase
+  walk_injured: 'walk_injured.fbx', // Male Injured Walk — romero chase
   // Ragged Revenant's own retargeted clips (auto-rigged skeleton — the
   // shared clips collapse him). Extracted from the Mixamo FBX downloads.
   walk_revenant: 'walk_revenant.fbx',
@@ -501,7 +508,7 @@ class Zombie {
     this._speedVariety = 0.97 + Math.random() * 0.06; // v3.48 narrow variety, smooth
     // v3.48: chase clip rate cap ~1.5x (1.9x = prisoner fast + shoulders jhatke-jhatke)
     this._crawlHitSlowT = 0;
-    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44 };
+    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44, walk_drunk: 1.15, walk_injured: 0.52 };
     const bodyS = this.cfg.scale || 1;
     const chaseAct = this.actions[this.cfg.chase];
     if (chaseAct && NATURAL[this.cfg.chase]) {
