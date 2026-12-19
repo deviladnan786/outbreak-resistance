@@ -121,19 +121,19 @@ const ZOMBIE_TYPES = {
   // romero/boss because they survive 2+ shots to one zone.
   walker: {
     file: 'assets/zombies/fbx/revenant.fbx',
-    speed: 1.3, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    speed: 0.65, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     chase: 'walk_revenant', attack: 'attack_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
     attackWindup: 0.45, attackDur: 0.9
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
     file: 'assets/zombies/fbx/prisoner.fbx',
-    speed: 1.25, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
+    speed: 1.02, hp: 90, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   },
   zombiegirl: {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
-    speed: 1.6, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
+    speed: 0.61, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     chase: 'walk_creeping', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.4, attackDur: 0.85
   },
@@ -156,7 +156,7 @@ const ZOMBIE_TYPES = {
   // reaching attack range (roar -> run at 2.2 m/s -> jump).
   skeleton: {
     file: 'assets/zombies/fbx/skeleton.fbx',
-    speed: 0.95, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
+    speed: 0.86, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
     chase: 'walk', attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
     attackWindup: 1.0, attackDur: 2.43,
     attackAltWindup: 0.6, attackAltDur: 1.2,
@@ -173,7 +173,7 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 1.45, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    speed: 0.65, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
     chase: 'walk', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   }
@@ -492,8 +492,8 @@ class Zombie {
     // Fix: chase/crawl action timeScale = moveSpeed / naturalSpeed.
     // Per-zombie variety (0.92-1.12) scales BOTH speed and clip rate,
     // so feet stay planted at any rhythm. Mixer itself stays 1.0 so
-    // attack/hit/death timing is exact.
-    this._speedVariety = 0.92 + Math.random() * 0.2;
+    // attack/hit/death timing is exact. v3.45: speeds lowered so chase rate ~1.9x max (4-5x was jerky jhatke).
+    this._speedVariety = 0.96 + Math.random() * 0.08; // v3.45 narrow variety, smooth
     this._crawlHitSlowT = 0;
     const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44 };
     const bodyS = this.cfg.scale || 1;
@@ -501,9 +501,11 @@ class Zombie {
     if (chaseAct && NATURAL[this.cfg.chase]) {
       chaseAct.timeScale = (this.cfg.speed * this._speedVariety) / (NATURAL[this.cfg.chase] * bodyS);
     }
+    // v3.45 crawl speed capped so crawl clip rate <=1.6x (parasite crawl was 3x jerky)
+    this._crawlSpeed = Math.min(this.cfg.speed * 0.4, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.6);
     const crawlAct = this.actions[this.cfg.crawl];
     if (crawlAct && NATURAL[this.cfg.crawl]) {
-      crawlAct.timeScale = (this.cfg.speed * 0.4 * this._speedVariety) / (NATURAL[this.cfg.crawl] * bodyS);
+      crawlAct.timeScale = (this._crawlSpeed * this._speedVariety) / (NATURAL[this.cfg.crawl] * bodyS);
     }
     if (this.actions['run'] && this.cfg.chase !== 'run') {
       this.actions['run'].timeScale = 2.2 / NATURAL.run; // boss enrage run
@@ -556,7 +558,7 @@ class Zombie {
     return this.crawling ? this.cfg.crawl : this.cfg.chase;
   }
   speedNow() {
-    let v = (this.crawling ? this.cfg.speed * 0.4 : this.cfg.speed) * (this._speedVariety || 1);
+    let v = (this.crawling ? (this._crawlSpeed || this.cfg.speed * 0.4) : this.cfg.speed) * (this._speedVariety || 1);
     if (this._crawlHitSlowT > 0) v *= 0.35; // shot while crawling: brief slow, stays down
     return v;
   }
@@ -890,7 +892,7 @@ class Zombie {
       let lift = Math.max(0, 0.02 - minFootY);
       if (this.state === 'chase' || this.state === 'attack') lift = Math.min(lift, 0.08);
       const prevY = this.scene.position.y || 0;
-      this.scene.position.y = prevY + (lift - prevY) * Math.min(1, dt * 12);
+      this.scene.position.y = prevY + (lift - prevY) * Math.min(1, dt * 6); // v3.45 gentler bob
     }
     if (this._crawlHitSlowT > 0) this._crawlHitSlowT -= dt;
     if (this._contactShadow) {
@@ -1101,9 +1103,16 @@ class Zombie {
     }
     if (dist > 0.001) {
       this._tmpDir.set(dx / dist, 0, dz / dist);
-      // Face the player (model faces +Z at rotation 0). rotation.set
-      // keeps x/z at 0 so the root-tilt bug can never return.
-      this.scene.rotation.set(0, Math.atan2(dx, dz), 0);
+      // v3.45 smooth turning (instant snap read as body jhatke): lerp
+      // yaw toward player, max ~2.2 rad/s. x/z stay 0 (root-tilt bug).
+      {
+        const targetYaw = Math.atan2(dx, dz);
+        let dy = targetYaw - this.scene.rotation.y;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        const maxTurn = 2.2 * dt;
+        this.scene.rotation.set(0, this.scene.rotation.y + Math.max(-maxTurn, Math.min(maxTurn, dy)), 0);
+      }
       this._tmpVel.copy(this._tmpDir).multiplyScalar(this.speedNow());
       this.scene.position.addScaledVector(this._tmpVel, dt);
       // Slide along walls/barriers (mutates position + velocity)
@@ -1118,7 +1127,7 @@ class Zombie {
         const od = Math.sqrt(ox * ox + oz * oz);
         const minD = this.cfg.radius + other.cfg.radius + 0.15;
         if (od > 0.001 && od < minD) {
-          const push = (minD - od) * 0.5;
+          const push = (minD - od) * 0.5 * Math.min(1, dt * 10); // v3.45 smoothed, no pop
           this.scene.position.x += (ox / od) * push;
           this.scene.position.z += (oz / od) * push;
         }
@@ -1735,15 +1744,36 @@ class ZombieManager {
       // boss theme; horde close (>=3 within 9m or any within 5m) ->
       // battle; otherwise tension. Audio engine crossfades + holds.
       if (window.soundEngine && window.soundEngine.setMusicState) {
-        let bossAlive = false, near = 0, veryNear = false;
+        // v3.45 PROFESSIONAL ADAPTIVE MUSIC with wide hysteresis:
+        // enter battle only on REAL combat (>=4 zombies within 10m,
+        // OR a zombie attacking the player, OR sustained gunfire
+        // >=6 shots in 3s); exit only after 9s calm with no zombie
+        // within 12m. Boss theme while boss alive (exit needs 5s
+        // after boss death). No flip-flop on slight distance change.
+        let bossAlive = false, near10 = 0, near12 = 0, attacking = false;
         for (const z of this.zombies) {
           if (!z.alive || z.state === 'dying') continue;
           if (z.typeKey === 'skeleton') bossAlive = true;
+          if (z.state === 'attack') attacking = true;
           const d = z.scene.position.distanceTo(this.player.position);
-          if (d < 9) near++;
-          if (d < 5) veryNear = true;
+          if (d < 10) near10++;
+          if (d < 12) near12++;
         }
-        window.soundEngine.setMusicState(bossAlive ? 'boss' : (near >= 3 || veryNear) ? 'battle' : 'tension');
+        const se = window.soundEngine;
+        const nowS = performance.now() / 1000;
+        const shots = (se._gunShots || []).filter(t => nowS - t < 3).length;
+        const combat = near10 >= 4 || attacking || shots >= 6;
+        if (this._musicMode === undefined) { this._musicMode = 'tension'; this._calmT = 0; this._bossGoneT = 0; }
+        if (bossAlive) { this._musicMode = 'boss'; this._bossGoneT = 0; this._calmT = 0; }
+        else if (this._musicMode === 'boss') {
+          this._bossGoneT += 0.12;
+          if (this._bossGoneT >= 5) this._musicMode = combat ? 'battle' : 'tension';
+        } else if (combat) { this._musicMode = 'battle'; this._calmT = 0; }
+        else if (this._musicMode === 'battle') {
+          if (near12 === 0) this._calmT += 0.12; else this._calmT = 0;
+          if (this._calmT >= 9) { this._musicMode = 'tension'; this._calmT = 0; }
+        }
+        se.setMusicState(this._musicMode);
       }
     }
 

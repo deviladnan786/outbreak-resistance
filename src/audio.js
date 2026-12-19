@@ -134,7 +134,7 @@ class SoundEngine {
     const files = { tension: 'assets/audio/music_tension.mp3', battle: 'assets/audio/music_battle.mp3', boss: 'assets/audio/music_boss.mp3' };
     this._music = { tracks: {}, state: 'tension', since: 0, master: null };
     const master = this.ctx.createGain();
-    master.gain.setValueAtTime(this.enabled ? 0.14 : 0, this.ctx.currentTime);
+    master.gain.setValueAtTime(this.enabled ? 0.22 : 0, this.ctx.currentTime); // v3.45 files LUFS-normalized -14, master low under voices/gun
     master.connect(this.masterGain);
     this._music.master = master;
     for (const [name, url] of Object.entries(files)) {
@@ -157,19 +157,19 @@ class SoundEngine {
     const m = this._music; if (!m || !this.ctx) return;
     const now = this.ctx.currentTime;
     if (!force && state === m.state) return;
-    if (!force && now - m.since < 4) return; // min hold: no flip-flop
+    if (!force && now - m.since < 10) return; // v3.45 min hold 10s: no flip-flop
     m.state = state; m.since = now;
     for (const [name, t] of Object.entries(m.tracks)) {
       t.gain.gain.cancelScheduledValues(now);
-      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, 0.9);
+      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, 1.2); // v3.45 ~3.5s crossfade
     }
-    if (m.master) m.master.gain.setTargetAtTime(this.enabled ? 0.14 : 0, now, 0.3);
+    if (m.master) m.master.gain.setTargetAtTime(this.enabled ? 0.22 : 0, now, 0.3);
   }
   duckMusic() {
     const m = this._music; if (!m || !m.master || !this.ctx) return;
-    const now = this.ctx.currentTime, base = this.enabled ? 0.14 : 0;
+    const now = this.ctx.currentTime, base = this.enabled ? 0.22 : 0;
     m.master.gain.cancelScheduledValues(now);
-    m.master.gain.setTargetAtTime(base * 0.55, now, 0.03);
+    m.master.gain.setTargetAtTime(base * 0.75, now, 0.03); // v3.45 gentler duck
     m.master.gain.setTargetAtTime(base, now + 0.25, 0.35);
   }
   stopGameMusic() {
@@ -555,6 +555,7 @@ class SoundEngine {
   // is the old name — both now play the real sample.)
   playShoot() {
     this.duckMusic();
+    this._gunShots = (this._gunShots || []).filter(t => performance.now()/1000 - t < 4); this._gunShots.push(performance.now()/1000); // v3.45 combat detection
     if (this.playSample('gunshot', 0.9)) return;
     this.playGunfireSynth();
   }
