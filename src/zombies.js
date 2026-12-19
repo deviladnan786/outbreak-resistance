@@ -174,6 +174,7 @@ const ZOMBIE_TYPES = {
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
     speed: 0.65, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    crawlSpeed: 0.80, // v3.46 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.9x
     chase: 'walk', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9
   }
@@ -501,8 +502,12 @@ class Zombie {
     if (chaseAct && NATURAL[this.cfg.chase]) {
       chaseAct.timeScale = (this.cfg.speed * this._speedVariety) / (NATURAL[this.cfg.chase] * bodyS);
     }
-    // v3.45 crawl speed capped so crawl clip rate <=1.6x (parasite crawl was 3x jerky)
-    this._crawlSpeed = Math.min(this.cfg.speed * 0.4, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.6);
+    // v3.45 crawl speed capped so crawl clip rate <=1.6x (parasite crawl was 3x jerky).
+    // v3.46: cfg.crawlSpeed (romero buddha 0.80) overrides the 40% rule,
+    // capped at natural*1.82 so clip rate with variety (<=1.04) stays <=~1.9x smooth.
+    this._crawlSpeed = this.cfg.crawlSpeed
+      ? Math.min(this.cfg.crawlSpeed, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.82)
+      : Math.min(this.cfg.speed * 0.4, (NATURAL[this.cfg.crawl] || 0.44) * bodyS * 1.6);
     const crawlAct = this.actions[this.cfg.crawl];
     if (crawlAct && NATURAL[this.cfg.crawl]) {
       crawlAct.timeScale = (this._crawlSpeed * this._speedVariety) / (NATURAL[this.cfg.crawl] * bodyS);
@@ -1740,19 +1745,16 @@ class ZombieManager {
         }
         window.soundEngine.syncZombieGroans(entries);
       }
-      // v3.44 — adaptive music state from live combat: boss alive ->
-      // boss theme; horde close (>=3 within 9m or any within 5m) ->
-      // battle; otherwise tension. Audio engine crossfades + holds.
+      // v3.46 — adaptive music: battle ONLY on real combat (v3.45
+      // thresholds), boss theme ONLY while boss alive. Wave clear /
+      // no zombies alive => battle+boss stop IMMEDIATELY (forced fast
+      // crossfade to tension, no 9s calm / 10s hold through the 5s
+      // intermission). Boss death => boss theme ends at once.
       if (window.soundEngine && window.soundEngine.setMusicState) {
-        // v3.45 PROFESSIONAL ADAPTIVE MUSIC with wide hysteresis:
-        // enter battle only on REAL combat (>=4 zombies within 10m,
-        // OR a zombie attacking the player, OR sustained gunfire
-        // >=6 shots in 3s); exit only after 9s calm with no zombie
-        // within 12m. Boss theme while boss alive (exit needs 5s
-        // after boss death). No flip-flop on slight distance change.
-        let bossAlive = false, near10 = 0, near12 = 0, attacking = false;
+        let bossAlive = false, near10 = 0, near12 = 0, attacking = false, aliveCount = 0;
         for (const z of this.zombies) {
           if (!z.alive || z.state === 'dying') continue;
+          aliveCount++;
           if (z.typeKey === 'skeleton') bossAlive = true;
           if (z.state === 'attack') attacking = true;
           const d = z.scene.position.distanceTo(this.player.position);
@@ -1762,18 +1764,25 @@ class ZombieManager {
         const se = window.soundEngine;
         const nowS = performance.now() / 1000;
         const shots = (se._gunShots || []).filter(t => nowS - t < 3).length;
-        const combat = near10 >= 4 || attacking || shots >= 6;
-        if (this._musicMode === undefined) { this._musicMode = 'tension'; this._calmT = 0; this._bossGoneT = 0; }
-        if (bossAlive) { this._musicMode = 'boss'; this._bossGoneT = 0; this._calmT = 0; }
+        // Gunfire alone never starts battle with an empty field
+        // (shooting air during intermission stays tension).
+        const combat = aliveCount > 0 && (near10 >= 4 || attacking || shots >= 6);
+        if (this._musicMode === undefined) { this._musicMode = 'tension'; this._calmT = 0; }
+        let force = false;
+        if (aliveCount === 0) {
+          // Wave cleared / intermission / all dead: action + boss OFF now.
+          if (this._musicMode !== 'tension') force = true;
+          this._musicMode = 'tension'; this._calmT = 0;
+        } else if (bossAlive) { this._musicMode = 'boss'; this._calmT = 0; }
         else if (this._musicMode === 'boss') {
-          this._bossGoneT += 0.12;
-          if (this._bossGoneT >= 5) this._musicMode = combat ? 'battle' : 'tension';
+          // Boss dead (others may remain): boss theme stops immediately.
+          this._musicMode = combat ? 'battle' : 'tension'; this._calmT = 0; force = true;
         } else if (combat) { this._musicMode = 'battle'; this._calmT = 0; }
         else if (this._musicMode === 'battle') {
           if (near12 === 0) this._calmT += 0.12; else this._calmT = 0;
           if (this._calmT >= 9) { this._musicMode = 'tension'; this._calmT = 0; }
         }
-        se.setMusicState(this._musicMode);
+        se.setMusicState(this._musicMode, force);
       }
     }
 

@@ -161,7 +161,7 @@ class SoundEngine {
     m.state = state; m.since = now;
     for (const [name, t] of Object.entries(m.tracks)) {
       t.gain.gain.cancelScheduledValues(now);
-      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, 1.2); // v3.45 ~3.5s crossfade
+      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, force ? 0.35 : 1.2); // v3.46 forced (wave clear/boss death) ~1s, normal ~3.5s
     }
     if (m.master) m.master.gain.setTargetAtTime(this.enabled ? 0.22 : 0, now, 0.3);
   }
