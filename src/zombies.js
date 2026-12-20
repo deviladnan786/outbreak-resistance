@@ -70,6 +70,44 @@ window.__lowSpec = (navigator.hardwareConcurrency || 8) <= 4 ||
 window.__loadStats = { bytes: 0, lastAt: Date.now(), speedKbps: 0, active: 0 };
 const _loadQueue = [];
 let _loadActive = 0;
+let _bgActive = 0;
+let _lastBgStart = 0;
+// v3.60 BG-LAG FIX: frame-time EMA + combat check gate background
+// FBX parsing. Download is async and harmless; PARSE blocks the main
+// thread, so bg files are fetched first and parsed only in an idle,
+// non-combat window, one file at a time with a gap between files.
+let _frameEma = 16;
+(function _frameWatch(prev) {
+  requestAnimationFrame((now) => {
+    if (prev) _frameEma = _frameEma * 0.9 + Math.min(now - prev, 100) * 0.1;
+    _frameWatch(now);
+  });
+})(0);
+function _combatBusy() {
+  const g = window.game;
+  if (!g || !g._matchStarted || g.isPaused) return false;
+  if (g.input && g.input.mouseLeftHeld) return true;
+  const zm = g.zombieManager, pl = g.player;
+  if (zm && pl && zm.zombies) {
+    for (const z of zm.zombies) {
+      if (!z.alive) continue;
+      const dx = z.scene.position.x - pl.position.x;
+      const dz = z.scene.position.z - pl.position.z;
+      if (dx * dx + dz * dz < 144) return true; // zombie within 12m
+    }
+  }
+  return false;
+}
+function _idleForParse(cb) {
+  const started = Date.now();
+  const attempt = () => {
+    const waitedTooLong = Date.now() - started > 20000;
+    if (waitedTooLong || (!_combatBusy() && _frameEma < 34)) { cb(); return; }
+    setTimeout(attempt, 600);
+  };
+  if (window.requestIdleCallback) requestIdleCallback(attempt, { timeout: 1500 });
+  else setTimeout(attempt, 50);
+}
 function _pumpLoadQueue() {
   _loadQueue.sort((a, b) => a.priority - b.priority);
   while (_loadActive < 4 && _loadQueue.length) {
@@ -81,11 +119,18 @@ function _pumpLoadQueue() {
     if (head.priority >= 5) {
       const waitMs = (window.__bgLoadNotBefore || 0) - Date.now();
       if (waitMs > 0) { setTimeout(_pumpLoadQueue, Math.min(waitMs, 5000)); return; }
-      if (_loadActive >= 2) return;
+      if (_bgActive >= 1) return; // one background file at a time
+      const gapMs = 1200 - (Date.now() - _lastBgStart);
+      if (_lastBgStart && gapMs > 0) { setTimeout(_pumpLoadQueue, gapMs); return; }
     }
     const job = _loadQueue.shift();
+    const isBg = job.priority >= 5;
+    if (isBg) { _bgActive++; _lastBgStart = Date.now(); }
     _loadActive++; window.__loadStats.active = _loadActive;
-    job.run(() => { _loadActive--; window.__loadStats.active = _loadActive; _pumpLoadQueue(); });
+    job.run(() => {
+      _loadActive--; if (isBg) _bgActive--;
+      window.__loadStats.active = _loadActive; _pumpLoadQueue();
+    });
   }
 }
 function loadWithTimeout(loader, url, onLoad, onError, opts) {
@@ -125,6 +170,48 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
       }, stallMs);
     };
     armStall();
+    // v3.60: background FBX = fetch (async) -> parse in idle window.
+    if (priority >= 5 && loader.parse && /\.fbx(\?|$)/i.test(url)) {
+      fetch(fetchUrl).then(async (resp) => {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + url);
+        const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
+        let buf;
+        if (reader) {
+          const chunks = []; let total = 0;
+          for (;;) {
+            const { done: rdDone, value } = await reader.read();
+            if (rdDone) break;
+            if (settled) return;
+            armStall();
+            chunks.push(value); total += value.length;
+            const st = window.__loadStats, now = Date.now();
+            const dt = Math.max(now - st.lastAt, 1) / 1000;
+            st.bytes += value.length;
+            st.speedKbps = Math.round((st.speedKbps * 0.7) + ((value.length * 8 / 1000 / dt) * 0.3));
+            st.lastAt = now;
+          }
+          buf = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) { buf.set(c, off); off += c.length; }
+          buf = buf.buffer;
+        } else {
+          buf = await resp.arrayBuffer();
+        }
+        if (settled) return;
+        _idleForParse(() => {
+          if (settled) return;
+          settled = true; clearTimeout(timer);
+          let res;
+          try { res = loader.parse(buf, fetchUrl.replace(/[^/]*$/, '')); }
+          catch (e) { failAttempt(e, done); return; }
+          done(); onLoad(res);
+        });
+      }).catch((err) => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); failAttempt(err, done);
+      });
+      return;
+    }
     loader.load(fetchUrl,
       (res) => { if (settled) return; settled = true; clearTimeout(timer); done(); onLoad(res); },
       (ev) => {
@@ -364,7 +451,12 @@ const DEFERRED_CLIPS = new Set(['hit_feral', 'death_feral', 'slam', 'sweep', 'ro
 // v3.57: only chase/attack/death/hit for wave-1 types gate the match
 // start; every other clip streams in background after gameplayStart.
 const ESSENTIAL_CLIPS = ['walk_revenant', 'attack_revenant', 'death_revenant',
-  'crawl_revenant', 'walk_drunk', 'walk_creeping', 'attack', 'death_shambler', 'hit_shambler'];
+  'crawl_revenant', 'walk_drunk', 'walk_zombie', 'attack', 'death_shambler', 'hit_shambler', 'crawl'];
+// v3.60 T-POSE FIX: zombiegirl chase is 'walk_zombie' but it was a
+// BACKGROUND clip (walk_creeping was essential instead) — she spawned
+// before her chase clip arrived and stood in T-pose. Essential now
+// covers every wave-1 type's chase/attack/death/crawl, and _typeReady
+// additionally gates spawn on those clips actually being present.
 const WAVE1_CLIPS = ESSENTIAL_CLIPS;
 const BACKGROUND_CLIPS = Object.keys(ZOMBIE_CLIPS).filter((c) => !ESSENTIAL_CLIPS.includes(c));
 
@@ -1374,7 +1466,16 @@ class ZombieManager {
       return deferred ? this.deferredLoaded : this.loaded;
     }
     // v3.53: never spawn a type whose textures are not in (grey zombie)
-    return this._warmedTypes.has(key) && this._texReadyTypes.has(key);
+    // v3.60: never spawn before chase/attack/death clips are in
+    // (T-pose zombie) — the type stays queued, other ready types spawn.
+    return this._warmedTypes.has(key) && this._texReadyTypes.has(key) && this._clipsReady(key);
+  }
+
+  _clipsReady(key) {
+    const cfg = ZOMBIE_TYPES[key];
+    if (!cfg) return false;
+    const need = [cfg.chase, cfg.attack, cfg.death, cfg.attackAlt].filter(Boolean);
+    return need.every((c) => !!this.clips[c]);
   }
 
   // Queue deferred types for warm-up, one per ~0.75s during wave 1.
@@ -1687,7 +1788,7 @@ class ZombieManager {
   spawnOne(typeKey) {
     // v3.22: never spawn a type that isn't loaded AND warmed (a
     // deferred type still downloading/warming stays queued).
-    if (!this.templates[typeKey] || !this._warmedTypes.has(typeKey) || !this._texReadyTypes.has(typeKey)) return; // v3.53 texture gate
+    if (!this.templates[typeKey] || !this._warmedTypes.has(typeKey) || !this._texReadyTypes.has(typeKey) || !this._clipsReady(typeKey)) return; // v3.53 texture + v3.60 clip gate (no T-pose)
     // Spawn 12-17m from the player so they are visible immediately, clamped to the arena
     const angle = Math.random() * Math.PI * 2;
     const dist = 12 + Math.random() * 5;

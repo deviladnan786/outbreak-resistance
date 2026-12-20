@@ -115,6 +115,22 @@ class OutbreakGame {
     if (!menu) { this.onMenuStart(); return; } // no menu markup: skip straight to loading
     const startBtn = document.getElementById('menu-start');
     if (startBtn) startBtn.addEventListener('click', () => this.onMenuStart());
+    // v3.60 MENU PRELOAD: while the player sits on the menu, stream
+    // everything in the background (essential first by priority, then
+    // deferred types/clips + Leon stunt anims one-at-a-time in idle
+    // windows). By the time START is pressed most parsing is already
+    // done, so the match itself has almost no background work left.
+    // The loading screen still gates the match start on START.
+    setTimeout(() => {
+      if (this._matchStarted) return;
+      try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] menu preload player', e); }
+      try { if (this.zombieManager && this.zombieManager.beginWave1Load) this.zombieManager.beginWave1Load(); } catch (e) { console.error('[Load] menu preload zombies', e); }
+      try { if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad(); } catch (e) { console.error('[Load] menu preload deferred', e); }
+      const stuntPoll = setInterval(() => {
+        if (this._matchStarted || (this.player && this.player._stuntAnimsStarted)) { clearInterval(stuntPoll); return; }
+        if (this.player && this.player.loadStuntAnims) this.player.loadStuntAnims();
+      }, 3000);
+    }, 2000);
     const settingsBtn = document.getElementById('menu-settings');
     if (settingsBtn) settingsBtn.addEventListener('click', () => this.toggleSettingsModal(true));
     const howtoBtn = document.getElementById('menu-howto');
@@ -201,7 +217,7 @@ class OutbreakGame {
     }
     // Deferred loads run in the background during wave 1 (after
     // gameplayStart, so they don't count toward the initial download).
-    window.__bgLoadNotBefore = Date.now() + 25000; // v3.58: no bg-download lag early
+    window.__bgLoadNotBefore = Date.now() + 10000; // v3.60: idle/combat parse gate + 1-at-a-time protects gameplay
     if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad();
     if (this.player && this.player.loadStuntAnims) this.player.loadStuntAnims();
     this.notify('MISSION START: DEFEND QUARANTINE SECTOR 04');

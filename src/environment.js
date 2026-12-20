@@ -427,67 +427,19 @@ class CityEnvironment {
     this.scene.add(signGroup);
   }
 
-  // v3.56 — APOCALYPSE SKY: dense storm clouds (proper cumulus look,
-  // dark bottoms / lighter tops), orange-red horizon glow (distant
-  // burning city), moon dim behind clouds, NO stars, and proper
-  // thunderstorm lightning: visible jagged branching bolt from the
-  // clouds + flash lighting clouds and map, delayed soft thunder.
-  // All procedural canvas/shader, no downloads, mobile-safe.
-  // Clouds sit HIGH (y>=58) so they never read as dark shapes at
-  // the horizon.
-  _makeCloudTexture(seedDark) {
-    const c = document.createElement('canvas');
-    c.width = 512; c.height = 256;
-    const x = c.getContext('2d');
-    // Cumulus body: clusters of puffs, flat-ish dark base, domed top.
-    const puffs = [];
-    for (let i = 0; i < 46; i++) {
-      const px = 60 + Math.random() * 392;
-      const dome = Math.sin((px / 512) * Math.PI); // higher in middle
-      const py = 150 - dome * (34 + Math.random() * 46) + (Math.random() - 0.5) * 26;
-      const r = 26 + Math.random() * 52;
-      puffs.push([px, py, r]);
-    }
-    // Dark base layer first (shadowed underside).
-    for (const [px, py, r] of puffs) {
-      const g = x.createRadialGradient(px, py + r * 0.35, 0, px, py + r * 0.35, r);
-      g.addColorStop(0, 'rgba(38,42,52,0.38)');
-      g.addColorStop(1, 'rgba(38,42,52,0)');
-      x.fillStyle = g;
-      x.beginPath(); x.arc(px, py + r * 0.35, r, 0, Math.PI * 2); x.fill();
-    }
-    // Main body with vertical shading: lighter top, darker bottom.
-    for (const [px, py, r] of puffs) {
-      const g = x.createRadialGradient(px, py - r * 0.45, r * 0.1, px, py, r);
-      const top = seedDark ? '150,158,175' : '175,183,200';
-      g.addColorStop(0, `rgba(${top},0.38)`);
-      g.addColorStop(0.55, 'rgba(105,112,128,0.30)');
-      g.addColorStop(1, 'rgba(70,76,92,0)');
-      x.fillStyle = g;
-      x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill();
-    }
-    // Bright rim highlights on top edges.
-    for (const [px, py, r] of puffs) {
-      if (Math.random() < 0.45) continue;
-      const g = x.createRadialGradient(px, py - r * 0.72, 0, px, py - r * 0.72, r * 0.55);
-      g.addColorStop(0, 'rgba(215,222,238,0.22)');
-      g.addColorStop(1, 'rgba(215,222,238,0)');
-      x.fillStyle = g;
-      x.beginPath(); x.arc(px, py - r * 0.72, r * 0.55, 0, Math.PI * 2); x.fill();
-    }
-    // Flatten/darken the very bottom so it reads as a storm base.
-    const base = x.createLinearGradient(0, 150, 0, 235);
-    base.addColorStop(0, 'rgba(30,33,42,0)');
-    base.addColorStop(1, 'rgba(30,33,42,0.55)');
-    x.globalCompositeOperation = 'source-atop';
-    x.fillStyle = base;
-    x.fillRect(0, 150, 512, 106);
-    x.globalCompositeOperation = 'source-over';
-    return new THREE.CanvasTexture(c);
-  }
-
+  // v3.60 — APOCALYPSE SKY REDESIGN. Cloud SPRITES REMOVED entirely:
+  // huge billboards near the map were the dark polygon shape, and they
+  // appeared to move/hide/show with the camera. Clouds now live INSIDE
+  // the sky-dome shader (3D fbm noise on the view direction), so they
+  // cover every direction, sit at infinity, never change position when
+  // the camera moves, and only drift slowly with time. Moon is in the
+  // shader too, dimmed by cloud density (behind the clouds). No stars.
   initSky() {
-    this.skyUniforms = { uFlash: { value: 0 } };
+    this.skyUniforms = {
+      uFlash: { value: 0 },
+      uTime: { value: 0 },
+      uBoltAz: { value: new THREE.Vector2(0, -1) }
+    };
     const skyMat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
       side: THREE.BackSide,
@@ -502,85 +454,104 @@ class CityEnvironment {
       fragmentShader: `
         varying vec3 vDir;
         uniform float uFlash;
+        uniform float uTime;
+        uniform vec2 uBoltAz;
+
+        float hash(vec3 p) {
+          p = fract(p * 0.3183099 + vec3(0.1, 0.17, 0.13));
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+        float noise(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+                mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+            mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
+            f.z);
+        }
+        float fbm(vec3 p) {
+          float v = 0.0;
+          float a = 0.55;
+          for (int i = 0; i < 5; i++) {
+            v += a * noise(p);
+            p = p * 2.03 + vec3(11.3, 7.1, 5.7);
+            a *= 0.55;
+          }
+          return v;
+        }
+
         void main() {
-          float h = clamp(vDir.y, -0.08, 1.0);
-          vec3 horizon = vec3(0.16, 0.14, 0.15); // smoky grey
-          vec3 mid     = vec3(0.075, 0.085, 0.11); // storm grey-blue
-          vec3 zenith  = vec3(0.035, 0.045, 0.07); // near-black storm top
+          vec3 dir = normalize(vDir);
+          float h = clamp(dir.y, -0.08, 1.0);
+
+          // Base apocalypse gradient: smoky horizon -> storm grey-blue
+          // -> near-black zenith.
+          vec3 horizon = vec3(0.17, 0.145, 0.14);
+          vec3 mid     = vec3(0.085, 0.095, 0.125);
+          vec3 zenith  = vec3(0.04, 0.05, 0.075);
           vec3 col = mix(horizon, mid, smoothstep(0.0, 0.30, h));
           col = mix(col, zenith, smoothstep(0.28, 0.85, h));
-          // Orange-red glow of a distant burning city, stronger on
-          // one side of the horizon, hugging the skyline.
-          vec2 horizDir = normalize(vDir.xz + vec2(0.0001));
-          float side = 0.45 + 0.55 * max(dot(horizDir, normalize(vec2(-0.7, -0.7))), 0.0);
-          float band = pow(clamp(1.0 - abs(h - 0.015) / 0.16, 0.0, 1.0), 2.2);
-          col += vec3(0.42, 0.15, 0.045) * band * side;
-          col += vec3(0.20, 0.07, 0.02) * pow(clamp(1.0 - h / 0.4, 0.0, 1.0), 2.0) * side;
-          // Lightning flash lifts the whole sky, strongest low.
-          col += vec3(0.85, 0.92, 1.15) * uFlash * (0.30 + 0.70 * pow(1.0 - h, 2.0));
+
+          // Orange-red glow of a distant burning city all around the
+          // horizon, stronger on one side.
+          vec2 horizDir = normalize(dir.xz + vec2(0.0001));
+          float side = 0.55 + 0.45 * max(dot(horizDir, normalize(vec2(-0.7, -0.7))), 0.0);
+          float band = pow(clamp(1.0 - abs(h - 0.015) / 0.17, 0.0, 1.0), 2.0);
+          col += vec3(0.45, 0.16, 0.045) * band * side;
+          col += vec3(0.20, 0.07, 0.02) * pow(clamp(1.0 - h / 0.42, 0.0, 1.0), 2.0) * side;
+
+          // Moon behind the clouds: pale disc + halo, added BEFORE the
+          // cloud layer and dimmed by it below.
+          vec3 moonDir = normalize(vec3(25.0, 40.0, 20.0));
+          float md = dot(dir, moonDir);
+          float moonDisc = smoothstep(0.99855, 0.99895, md);
+          float moonHalo = pow(max(md, 0.0), 220.0) * 0.35 + pow(max(md, 0.0), 24.0) * 0.10;
+          vec3 moonCol = vec3(0.82, 0.87, 0.96) * (moonDisc * 0.75 + moonHalo);
+
+          // Storm clouds: two fbm layers sampled on the direction
+          // (seamless on the sphere, fixed in the sky). Slow time drift
+          // only — camera movement cannot move or hide them.
+          vec3 drift = vec3(uTime * 0.006, 0.0, uTime * 0.0025);
+          float n1 = fbm(dir * 3.1 + drift);
+          float n2 = fbm(dir * 6.4 - drift * 1.7 + vec3(4.7));
+          float cover = n1 * 0.72 + n2 * 0.42;
+          float density = smoothstep(0.42, 0.78, cover);
+          // Clouds thin out right at the horizon into the smoke haze,
+          // but stay present in every direction.
+          float horizonFade = smoothstep(-0.02, 0.16, h);
+          density *= mix(0.45, 1.0, horizonFade);
+
+          // Cloud shading: dark storm bases, lighter billowing tops,
+          // warm underlight near the burning horizon.
+          float billow = smoothstep(0.35, 0.95, n2 + (n1 - 0.5) * 0.6);
+          vec3 cloudDark = vec3(0.055, 0.06, 0.075);
+          vec3 cloudLit  = vec3(0.24, 0.26, 0.32);
+          vec3 cloudCol = mix(cloudDark, cloudLit, billow);
+          cloudCol += vec3(0.30, 0.10, 0.03) * band * side * (1.0 - billow);
+
+          // Lightning flash: strongest around the bolt azimuth and
+          // inside the cloud layer, plus a general sky lift.
+          float azGlow = pow(max(dot(horizDir, uBoltAz), 0.0), 2.5);
+          float flashHere = uFlash * (0.35 + 0.85 * azGlow);
+          cloudCol += vec3(0.45, 0.50, 0.68) * flashHere * (0.35 + 0.65 * density);
+          col += vec3(0.32, 0.37, 0.55) * flashHere * (0.25 + 0.75 * pow(1.0 - h, 2.0));
+
+          // Moon sits behind clouds: cloud density covers it.
+          col += moonCol * (1.0 - density * 0.88);
+          col = mix(col, cloudCol, density * 0.92);
+
           gl_FragColor = vec4(col, 1.0);
         }`
     });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 24, 14), skyMat);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 18), skyMat);
     dome.renderOrder = -10;
     dome.frustumCulled = false;
     this.scene.add(dome);
-
-    // Moon: dim, behind the cloud layer (renderOrder below clouds).
-    const moonCanvas = document.createElement('canvas');
-    moonCanvas.width = moonCanvas.height = 256;
-    const mctx = moonCanvas.getContext('2d');
-    const halo = mctx.createRadialGradient(128, 128, 30, 128, 128, 128);
-    halo.addColorStop(0, 'rgba(190,200,220,0.30)');
-    halo.addColorStop(0.5, 'rgba(150,162,190,0.08)');
-    halo.addColorStop(1, 'rgba(140,155,185,0)');
-    mctx.fillStyle = halo;
-    mctx.fillRect(0, 0, 256, 256);
-    const disc = mctx.createRadialGradient(112, 112, 8, 128, 128, 46);
-    disc.addColorStop(0, 'rgba(225,232,244,0.85)');
-    disc.addColorStop(0.8, 'rgba(198,208,226,0.8)');
-    disc.addColorStop(1, 'rgba(168,180,202,0.75)');
-    mctx.fillStyle = disc;
-    mctx.beginPath(); mctx.arc(128, 128, 45, 0, Math.PI * 2); mctx.fill();
-    const moon = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: new THREE.CanvasTexture(moonCanvas), transparent: true,
-      opacity: 0.55, depthWrite: false, fog: false
-    }));
-    const moonDir = new THREE.Vector3(25, 40, 20).normalize();
-    moon.position.copy(moonDir.multiplyScalar(112));
-    moon.scale.set(15, 15, 1);
-    moon.renderOrder = -8;
-    moon.frustumCulled = false;
-    this.scene.add(moon);
-
-    // Storm clouds: 3 texture variants, HIGH only, slow drift.
-    const cloudTexes = [this._makeCloudTexture(false),
-                        this._makeCloudTexture(true),
-                        this._makeCloudTexture(false)];
-    this.clouds = [];
-    for (let i = 0; i < 18; i++) {
-      const base = new THREE.Color(0x8b94a6);
-      const mat = new THREE.SpriteMaterial({
-        map: cloudTexes[i % 3], color: base.clone(), transparent: true,
-        opacity: 0.50 + Math.random() * 0.20, depthWrite: false, depthTest: false, fog: false
-      });
-      const cloud = new THREE.Sprite(mat);
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 15 + Math.random() * 65;
-      cloud.position.set(
-        Math.cos(ang) * rad,
-        64 + Math.random() * 28,          // high sky only
-        Math.sin(ang) * rad
-      );
-      const w = 78 + Math.random() * 62;
-      cloud.scale.set(w, w * 0.42, 1);
-      cloud.renderOrder = -7;
-      cloud.frustumCulled = false;
-      cloud.userData.speed = 0.22 + Math.random() * 0.35;
-      cloud.userData.baseColor = base;
-      this.scene.add(cloud);
-      this.clouds.push(cloud);
-    }
+    this.clouds = null; // v3.60 sprites gone — shader clouds only
 
     // Lightning bolt group (rebuilt per strike, hidden between).
     this._boltGroup = new THREE.Group();
@@ -588,7 +559,7 @@ class CityEnvironment {
     this._boltGroup.renderOrder = -5;
     this.scene.add(this._boltGroup);
 
-    this._nextLightning = 10 + Math.random() * 8;
+    this._nextLightning = 6 + Math.random() * 6; // first strike soon
     this._flashSeq = null;
     this._flashStart = 0;
     this._skyTime = 0;
@@ -605,19 +576,28 @@ class CityEnvironment {
       ch.geometry.dispose(); ch.material.dispose();
       this._boltGroup.remove(ch);
     }
-    const ang = Math.random() * Math.PI * 2;
-    const rad = 78 + Math.random() * 24;
-    const top = new THREE.Vector3(Math.cos(ang) * rad, 66 + Math.random() * 14, Math.sin(ang) * rad);
+    // v3.60: strike mostly in front of where the player is looking
+    // (random offset), so it is clearly seen from the ground.
+    let ang = Math.random() * Math.PI * 2;
+    const cam = window.game && window.game.camera;
+    if (cam) {
+      const fwd = new THREE.Vector3();
+      cam.getWorldDirection(fwd);
+      ang = Math.atan2(fwd.z, fwd.x) + (Math.random() - 0.5) * 1.5;
+    }
+    const rad = 92 + Math.random() * 14;
+    if (this.skyUniforms) this.skyUniforms.uBoltAz.value.set(Math.cos(ang), Math.sin(ang));
+    const top = new THREE.Vector3(Math.cos(ang) * rad, 78 + Math.random() * 12, Math.sin(ang) * rad);
     const bottom = new THREE.Vector3(
-      top.x + (Math.random() - 0.5) * 14, 14 + Math.random() * 8,
-      top.z + (Math.random() - 0.5) * 14);
-    const segs = 14;
+      top.x + (Math.random() - 0.5) * 12, 4 + Math.random() * 6,
+      top.z + (Math.random() - 0.5) * 12);
+    const segs = 18;
     const pts = [];
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       const p = top.clone().lerp(bottom, t);
       if (i > 0 && i < segs) {
-        const jitter = 3.2 * Math.sin(t * Math.PI);
+        const jitter = 4.2 * Math.sin(t * Math.PI);
         p.x += (Math.random() - 0.5) * jitter * 2;
         p.z += (Math.random() - 0.5) * jitter * 2;
       }
@@ -641,7 +621,7 @@ class CityEnvironment {
       geo.setIndex(idx);
       const mat = new THREE.MeshBasicMaterial({
         color: 0xdfe9ff, transparent: true, opacity,
-        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
+        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
         side: THREE.DoubleSide, fog: false
       });
       const mesh = new THREE.Mesh(geo, mat);
@@ -651,8 +631,9 @@ class CityEnvironment {
       return mat;
     };
     this._boltMats = [
-      ribbon(pts, 1.15, 1.0),   // bright core
-      ribbon(pts, 3.4, 0.42)     // soft glow sheath
+      ribbon(pts, 0.26, 1.0),   // white-hot core
+      ribbon(pts, 0.85, 0.8),   // bright inner channel
+      ribbon(pts, 2.6, 0.22)    // wide glow sheath
     ];
     // 2-3 branches splitting off the main channel.
     const branches = 2 + (Math.random() < 0.6 ? 1 : 0);
@@ -664,12 +645,13 @@ class CityEnvironment {
       const blen = 5 + Math.floor(Math.random() * 4);
       let cur = start.clone();
       for (let i = 1; i <= blen; i++) {
-        cur = cur.clone().add(dir.clone().multiplyScalar(2.6 + Math.random() * 2));
+        cur = cur.clone().add(dir.clone().multiplyScalar(3.4 + Math.random() * 2.4));
         cur.x += (Math.random() - 0.5) * 2.4;
         cur.z += (Math.random() - 0.5) * 2.4;
         bpts.push(cur.clone());
       }
-      this._boltMats.push(ribbon(bpts, 0.55, 0.9));
+      this._boltMats.push(ribbon(bpts, 0.4, 0.9));
+      this._boltMats.push(ribbon(bpts, 1.3, 0.2));
     }
     this._boltBaseOpacity = this._boltMats.map(m => m.opacity);
   }
@@ -677,7 +659,7 @@ class CityEnvironment {
   _triggerLightning() {
     this._buildBolt();
     this._boltGroup.visible = true;
-    const seq = [[0, 1.0], [0.09, 0.25], [0.18, 1.0], [0.34, 0.35], [0.5, 0.85], [0.68, 0.3], [0.9, 0.0]];
+    const seq = [[0, 1.0], [0.14, 0.45], [0.26, 1.0], [0.48, 0.55], [0.66, 0.9], [0.92, 0.35], [1.25, 0.0]];
     this._flashSeq = seq;
     this._flashStart = this._skyTime;
     const delay = 700 + Math.random() * 1800;
@@ -692,12 +674,7 @@ class CityEnvironment {
     if (!this.skyUniforms) return;
     this._skyTime += delta;
 
-    if (this.clouds) {
-      for (const cloud of this.clouds) {
-        cloud.position.x += cloud.userData.speed * delta;
-        if (cloud.position.x > 105) cloud.position.x = -105;
-      }
-    }
+    this.skyUniforms.uTime.value = this._skyTime; // slow cloud drift
 
     let flash = 0;
     if (this._flashSeq) {
@@ -717,22 +694,14 @@ class CityEnvironment {
       }
     } else if (this._skyTime >= this._nextLightning) {
       this._triggerLightning();
-      this._nextLightning = this._skyTime + 22 + Math.random() * 34;
+      this._nextLightning = this._skyTime + 16 + Math.random() * 26;
     }
 
     this.skyUniforms.uFlash.value = flash;
     if (this._boltMats && this._boltGroup.visible) {
       this._boltMats.forEach((m, i) => { m.opacity = this._boltBaseOpacity[i] * flash; });
     }
-    // Flash lights the clouds themselves, then darkness returns.
-    if (this.clouds) {
-      for (const cloud of this.clouds) {
-        const b = cloud.userData.baseColor;
-        const lift = flash * 1.25;
-        cloud.material.color.setRGB(
-          Math.min(b.r + lift, 1.6), Math.min(b.g + lift, 1.65), Math.min(b.b + lift * 1.1, 1.8));
-      }
-    }
+    // Flash lights shader clouds + sky (uFlash/uBoltAz) and the map:
     if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 1.7;
     if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 2.1;
     if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 2.8;
