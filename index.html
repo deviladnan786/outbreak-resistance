@@ -72,7 +72,7 @@
         <button id="menu-settings" class="menu-btn">⚙&nbsp; SETTINGS</button>
         <button id="menu-howto" class="menu-btn">?&nbsp; HOW TO PLAY</button>
       </div>
-      <div class="menu-foot">v3.83 · BEST ON DESKTOP — CHROME / EDGE</div>
+      <div class="menu-foot">v3.84 · BEST ON DESKTOP — CHROME / EDGE</div>
       <div id="menu-hs-tip" class="menu-hs-tip hidden">📱 iPhone fullscreen: Share &rarr; Add to Home Screen, then open from the icon</div>
       <!-- HOW TO PLAY card (hidden until the button is tapped) -->
       <div id="menu-howto-panel" class="menu-howto hidden">
@@ -157,7 +157,7 @@
         <span class="pulse-dot"></span>
         <span class="sector-title">SECTOR 04 // QUARANTINE ZONE</span>
         <span class="sector-short">SECTOR 04</span>
-        <span id="build-version" style="opacity:.65;font-size:11px;letter-spacing:1px;margin-left:8px;">v3.83</span>
+        <span id="build-version" style="opacity:.65;font-size:11px;letter-spacing:1px;margin-left:8px;">v3.84</span>
       </div>
       <div class="mission-timer-box">
         <span class="timer-label">EXTRACTION COUNTDOWN</span>
@@ -234,11 +234,6 @@
     <!-- v3.82 STEP 2: special-zombie first-appearance banner. Lower-third,
          pointer-events none: khel/camera rukta nahi, mobile controls ke
          upar saaf padha jata hai. Sirf parasite ki pehli entry par. -->
-    <!-- v3.82 STEP 3 boss entry cutscene: letterbox patti + skip button -->
-    <div id="cutscene-bar-top" class="cutscene-bar top" aria-hidden="true"></div>
-    <div id="cutscene-bar-bottom" class="cutscene-bar bottom" aria-hidden="true"></div>
-    <button id="cutscene-skip" class="cutscene-skip hidden" type="button">SKIP &#9654;&#9654;</button>
-
     <div id="threat-banner" class="threat-banner" aria-hidden="true">
       <div class="threat-banner-kicker"><span></span><em id="threat-banner-kicker-text">NEW THREAT DETECTED</em><span></span></div>
       <div class="threat-banner-name" id="threat-banner-name">SPRINTER</div>
@@ -263,6 +258,18 @@
       <div class="control-key"><kbd>ESC</kbd> Settings</div>
     </div>
   </div>
+
+    <!-- v3.82 STEP 3 boss entry cutscene: letterbox patti + skip button -->
+    <div id="cutscene-bar-top" class="cutscene-bar top" aria-hidden="true"></div>
+    <div id="cutscene-bar-bottom" class="cutscene-bar bottom" aria-hidden="true"></div>
+    <button id="cutscene-skip" class="cutscene-skip hidden" type="button">SKIP &#9654;&#9654;</button>
+
+    <!-- v3.84 STEP 4 game intro: chhota title, letterbox ke upar -->
+    <div id="intro-title" class="intro-title" aria-hidden="true">
+      <div class="intro-title-main">OUTBREAK</div>
+      <div class="intro-title-sub">RESISTANCE &middot; SECTOR 04</div>
+    </div>
+
 
   <!-- Mobile touch controls (PUBG-style). Shown only on touch devices. -->
   <div id="touch-ui" aria-hidden="true">

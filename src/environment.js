@@ -1775,7 +1775,7 @@ class CityEnvironment {
 
   // Jagged branching bolt as additive ribbons (LineBasicMaterial
   // linewidth is ignored on most GPUs, so build triangle strips).
-  _buildBolt() {
+  _buildBolt(force) {
     while (this._boltGroup.children.length) {
       const ch = this._boltGroup.children.pop();
       ch.geometry.dispose(); ch.material.dispose();
@@ -1796,7 +1796,7 @@ class CityEnvironment {
     // Door = patli halki lakeer + der se goonj; paas = moti tez
     // lakeer + turant kadak. Sound tier bhi yahi decide hota hai.
     const roll = Math.random();
-    const tier = roll < 0.60 ? 'far' : roll < 0.90 ? 'mid' : 'near';
+    const tier = (force && force.tier) || (roll < 0.60 ? 'far' : roll < 0.90 ? 'mid' : 'near');
     this._boltTier = tier;
     // v3.65 tiers visually saaf alag — FAR horizon ke bilkul paas
     // patli lakeer, NEAR map ke paas unchi moti tez, MID beech me.
@@ -1826,7 +1826,7 @@ class CityEnvironment {
     // kuch baadalon ke beech kadakti hain): ~1/3 strikes zameen tak
     // nahi jaati — aasmaan me ek baadal se dusre tak tedhi lakeer,
     // dono sire baadalon me ghule hue, andar chamak ke saath.
-    const c2c = Math.random() < 0.32;
+    const c2c = force && force.c2c !== undefined ? force.c2c : Math.random() < 0.32;
     this._boltC2C = c2c;
     const segs = 26; // v3.66 lambi bolt (baadalon se zameen tak)
     const pts = [];
@@ -1933,8 +1933,8 @@ class CityEnvironment {
     this._boltBaseOpacity = this._boltMats.map(m => m.opacity);
   }
 
-  _triggerLightning() {
-    this._buildBolt();
+  _triggerLightning(force) {
+    this._buildBolt(force);
     this._boltGroup.visible = true;
     const seq = [[0, 1.0], [0.14, 0.45], [0.26, 1.0], [0.48, 0.55], [0.66, 0.9], [0.92, 0.35], [1.25, 0.0]];
     this._flashSeq = seq;
@@ -1953,6 +1953,16 @@ class CityEnvironment {
         window.soundEngine.playThunder(soundTier);
       }
     }, delay);
+  }
+
+  // v3.84 STEP 4 intro: ek pakki bijli + garaj intro ke dauraan
+  // (Zakariya: baadal/aasmaan, bijli kadakti awaaz ke saath, jala
+  // sheher — mahaul bane). Mid tier: bolt camera ke saamne sheher
+  // ke peeche baadalon se zameen tak, garaj ~1s baad asal recording.
+  triggerIntroLightning() {
+    this._triggerLightning({ tier: 'mid', c2c: false });
+    const r = Math.random();
+    this._nextLightning = this._skyTime + (r < 0.5 ? 10 + Math.random() * 8 : 18 + Math.random() * 14);
   }
 
   _updateSky(delta) {

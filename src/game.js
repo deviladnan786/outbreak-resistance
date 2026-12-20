@@ -55,6 +55,7 @@ class OutbreakGame {
     this._loadingReady = false;
     this._rotateGated = false;
     this._gameplayActive = false;
+    this._introCutscene = null; // v3.84 STEP 4 game intro
 
     // Multi-Mode Camera Settings (Toggle with 'V')
     this.cameraModes = ['THIRD_PERSON', 'TOP_DOWN', 'FIRST_PERSON'];
@@ -219,8 +220,9 @@ class OutbreakGame {
       // background under voices/gun; state driven by zombie manager).
       if (window.soundEngine.startGameMusic) window.soundEngine.startGameMusic();
     }
-    // CrazyGames: the player is now in a playable state.
-    this._sdkGameplayStart();
+    // v3.84 STEP 4: pehle ~5s intro (camera jale sheher ke upar se
+    // player par), phir control + wave 1. gameplayStart tabhi fire
+    // hoga jab player sach me khel sakta hai (intro end/skip).
     // v3.22 debug snapshot: asset state at the exact gameplayStart
     // moment (used by the v3.22 verifier — proves the deferred assets
     // weren't loaded yet when gameplayStart fired; a live check seconds
@@ -237,7 +239,11 @@ class OutbreakGame {
     // gameplayStart, so they don't count toward the initial download).
     // v3.63: match me koi download/parse shuru nahi hota — sab
     // loading screen par ready ho chuka hai (gate wahi check karta hai).
-    this.notify('MISSION START: DEFEND QUARANTINE SECTOR 04');
+    this.startIntroCutscene(() => {
+      this._sdkGameplayStart();
+      if (this.zombieManager) this.zombieManager.startWave(1);
+      this.notify('MISSION START: DEFEND QUARANTINE SECTOR 04');
+    });
   }
 
   // CrazyGames SDK lifecycle (all calls guarded — the SDK CDN is blocked
@@ -700,7 +706,9 @@ class OutbreakGame {
     zm._parasiteIntroduced = false; // v3.79 restart par parasite banner phir ek baar
     zm._bossIntroduced = false; // v3.81 restart par boss cutscene phir ek baar
     this._bossCutscene = null;
+    this._introCutscene = null;
     document.body.classList.remove('cutscene');
+    document.body.classList.remove('intro');
     const _skipBtn = document.getElementById('cutscene-skip');
     if (_skipBtn) _skipBtn.classList.add('hidden');
     this.hideThreatBanner();
@@ -712,13 +720,16 @@ class OutbreakGame {
     this.missionSeconds = 600;
     this.extracted = false;
     this.isPaused = false;
-    this._sdkGameplayStart(); // v3.22: a new gameplay session starts
     const over = document.getElementById('gameover-overlay');
     if (over) over.classList.add('hidden');
     const title = document.getElementById('gameover-title');
     if (title) title.textContent = 'YOU DIED';
-    zm.startWave(1);
-    this.notify('MISSION RESTART — WAVE 1 INCOMING');
+    // v3.84: restart par bhi wahi intro (skip hamesha), wave uske baad
+    this.startIntroCutscene(() => {
+      this._sdkGameplayStart(); // v3.22: a new gameplay session starts
+      zm.startWave(1);
+      this.notify('MISSION RESTART — WAVE 1 INCOMING');
+    });
   }
 
   // Timer hit zero and the player is still alive: extraction win
@@ -1503,6 +1514,134 @@ class OutbreakGame {
     clearTimeout(this._threatBannerTimer);
   }
 
+
+  // Skip button dono cutscenes ke liye ek hi hai — jo chal raha ho
+  // wahi finish hoga.
+  _showCutsceneSkip() {
+    const skip = document.getElementById('cutscene-skip');
+    if (!skip) return;
+    skip.classList.remove('hidden');
+    if (!skip._bound) {
+      skip._bound = true;
+      skip.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        if (!window.game) return;
+        if (window.game._introCutscene) window.game.finishIntroCutscene(true);
+        else window.game.finishBossCutscene(true);
+      });
+    }
+  }
+
+  // ================================================================
+  // v3.84 STEP 4 — GAME INTRO (match start, ~5.2s, skip hamesha).
+  // Camera jale hue sheher/buildings ke upar se ghum ke player ke
+  // peeche aata hai, letterbox + chhota title, phir control player
+  // ko aur wave 1 shuru. Sab in-engine hai — koi nayi file/download
+  // nahi, loading/size par zero effect. Intro ke dauraan zombie/
+  // timer ruke rehte hain (wave abhi shuru hi nahi hui).
+  // ================================================================
+  startIntroCutscene(onDone) {
+    if (this._introCutscene) return;
+    const p = this.player.position;
+    // Aakhri camera jagah = aam third-person jagah (yaw 0), taaki
+    // control milte hi camera jhatke se na ghume.
+    const endPos = new THREE.Vector3(p.x + 0.55, p.y + 1.5, p.z - 3.2);
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-46, 29, -42),  // jale sheher ke upar, bahar se
+      new THREE.Vector3(-39, 23, -10),  // paschim buildings ke saath
+      new THREE.Vector3(-25, 15, 17),   // dakshin-paschim se andar
+      new THREE.Vector3(-8, 6.5, 11),   // map ke upar neeche aata hua
+      new THREE.Vector3(-2.2, 3.0, 1.5),
+      endPos
+    ], false, 'catmullrom', 0.35);
+    this._introCutscene = {
+      t: 0, dur: 5.2, curve, onDone: onDone || null, struck: false,
+      prevFov: this.camera.fov,
+      lookFrom: new THREE.Vector3(0, 2.5, 0),
+      lookPlayer: new THREE.Vector3(p.x, p.y + 1.35, p.z),
+      lookEnd: new THREE.Vector3(p.x, p.y + 1.65, p.z + 20)
+    };
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.05;
+    this.cameraModeIndex = 0; // THIRD_PERSON — intro wahi par khatm hota hai
+    this.input.keys = {};
+    this.input.mouseLeftHeld = false;
+    this.input.mouseRightHeld = false;
+    document.body.classList.add('cutscene');
+    document.body.classList.add('intro');
+    this._showCutsceneSkip();
+    this._updateIntroCutscene(0);
+  }
+
+  _updateIntroCutscene(dt) {
+    const cs = this._introCutscene;
+    if (!cs) return;
+    cs.t += dt;
+    // v3.84: intro ke ~1.2s par ek pakki bijli + garaj (camera tab
+    // jale sheher ke upar hai, aasmaan/buildings frame me hain)
+    if (!cs.struck && cs.t >= 1.2) {
+      cs.struck = true;
+      if (this.environment && this.environment.triggerIntroLightning) {
+        this.environment.triggerIntroLightning();
+      }
+    }
+    const f = Math.min(1, cs.t / cs.dur);
+    // smoothstep: shuru/aakhir dheere, beech me tez sweep
+    const e = f * f * (3 - 2 * f);
+    this.camera.position.copy(cs.curve.getPoint(e));
+    // Nazar: sheher ke beech se player par, aakhir me saamne ki taraf
+    // (third-person aim direction) taaki control smooth mile.
+    const look = new THREE.Vector3();
+    if (f < 0.72) {
+      const k = Math.min(1, f / 0.72);
+      look.lerpVectors(cs.lookFrom, cs.lookPlayer, k * k * (3 - 2 * k));
+    } else {
+      const k = (f - 0.72) / 0.28;
+      look.lerpVectors(cs.lookPlayer, cs.lookEnd, k * k * (3 - 2 * k));
+    }
+    this.camera.lookAt(look);
+    // Halka wide FOV sweep me, aakhir me aam 50 par wapas
+    const targetFov = f < 0.8 ? 56 : 50;
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 3.5 * Math.max(dt, 0.001));
+    this.camera.updateProjectionMatrix();
+    // Title intro ke apne time se bandha hai (CSS animation asal
+    // time par chalti hai — slow phone par intro khinchta hai aur
+    // title pehle gayab ho jata).
+    const titleEl = document.getElementById('intro-title');
+    if (titleEl) {
+      let op = 1, ty = 0;
+      if (f < 0.2) { const k = Math.max(0, (f - 0.06) / 0.14); op = k; ty = 14 * (1 - k); }
+      else if (f > 0.78) { const k = Math.min(1, (f - 0.78) / 0.17); op = 1 - k; ty = -8 * k; }
+      titleEl.style.opacity = op.toFixed(3);
+      titleEl.style.transform = `translate(-50%, ${ty.toFixed(1)}px)`;
+    }
+    // Player idle khada saans leta dikhe, frozen statue nahi
+    if (this.player && this.player.mixer) this.player.mixer.update(dt);
+    if (f >= 1) this.finishIntroCutscene(false);
+  }
+
+  finishIntroCutscene(skipped) {
+    const cs = this._introCutscene;
+    if (!cs) return;
+    this._introCutscene = null;
+    // Skip ho ya pura chale, aakhri haalat ek hi: camera player ke
+    // peeche, control player ke paas.
+    this.camera.position.copy(cs.curve.getPoint(1));
+    this.camera.lookAt(cs.lookEnd);
+    this.camera.fov = 50;
+    this.camera.updateProjectionMatrix();
+    this.input.keys = {};
+    this.input.mouseLeftHeld = false;
+    this.input.mouseRightHeld = false;
+    document.body.classList.remove('cutscene');
+    document.body.classList.remove('intro');
+    const titleEl = document.getElementById('intro-title');
+    if (titleEl) { titleEl.style.opacity = '0'; }
+    const skip = document.getElementById('cutscene-skip');
+    if (skip) skip.classList.add('hidden');
+    if (cs.onDone) cs.onDone();
+  }
+
   // ================================================================
   // v3.81 STEP 3 — BOSS ENTRY CUTSCENE (boss pehli baar, wave 3).
   // 4.6s in-engine: camera gate par, boss andheri gufa se daud ke
@@ -1536,17 +1675,7 @@ class OutbreakGame {
       bossFrom: -3.6, bossTo: 2.7
     };
     document.body.classList.add('cutscene');
-    const skip = document.getElementById('cutscene-skip');
-    if (skip) {
-      skip.classList.remove('hidden');
-      if (!skip._bound) {
-        skip._bound = true;
-        skip.addEventListener('pointerdown', (e) => {
-          e.stopPropagation();
-          if (window.game) window.game.finishBossCutscene(true);
-        });
-      }
-    }
+    this._showCutsceneSkip(); // v3.84 shared skip (intro/boss)
     if (this.environment && this.environment.warnGate) this.environment.warnGate(gateIdx);
     if (window.soundEngine && window.soundEngine.setMusicState) {
       window.soundEngine.setMusicState('boss', true); // boss music entry se
@@ -1881,7 +2010,12 @@ class OutbreakGame {
     const activeCameraMode = this.cameraModes[this.cameraModeIndex];
 
     if (!this.isPaused) {
-      if (this._bossCutscene) {
+      if (this._introCutscene) {
+        // v3.84 intro: sirf camera + sheher (aag/dhuaan/bijli) chalta
+        // hai; zombie/timer wave 1 ke saath intro ke baad shuru honge
+        this.environment.update(delta, time);
+        this._updateIntroCutscene(rawDelta);
+      } else if (this._bossCutscene) {
         // v3.81 boss cutscene: player/baaki zombie/timer ruke — player safe
         this.environment.update(delta, time);
         this._updateBossCutscene(rawDelta);

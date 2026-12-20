@@ -1243,3 +1243,32 @@ body.ios-not-standalone #rotate-prompt .rp-hs-tip { display: block; }
    the Home Screen icon — JS unhides it. */
 .menu-hs-tip { font-size: 12px; letter-spacing: .5px; opacity: .75; margin-top: 12px; line-height: 1.5; }
 .menu-hs-tip.hidden { display: none; }
+
+/* v3.84 STEP 4 game intro: HUD chhupa, chhota title neeche.
+   Title camera sweep ko nahi dhakta — sirf neeche ki patli strip. */
+body.intro #hud-overlay,
+body.intro #custom-crosshair,
+body.intro #touch-ui { display: none !important; }
+.intro-title {
+  position: fixed; left: 50%; bottom: max(10.5vh, 58px);
+  transform: translate(-50%, 14px);
+  z-index: 70; text-align: center; pointer-events: none;
+  opacity: 0;
+}
+/* opacity/transform game.js intro time se set karta hai */
+.intro-title-main {
+  font-family: var(--font-display);
+  font-size: clamp(26px, 5.5vw, 44px);
+  font-weight: 900; line-height: 1.05;
+  letter-spacing: .34em; text-indent: .34em;
+  color: #f0f4f8;
+  text-shadow: 0 2px 0 rgba(0,0,0,.8), 0 0 22px rgba(255,60,40,.45);
+}
+.intro-title-sub {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: clamp(9px, 1.6vw, 12px);
+  font-weight: 700; letter-spacing: .42em; text-indent: .42em;
+  color: #ffb59d;
+  text-shadow: 0 1px 0 rgba(0,0,0,.8);
+}
