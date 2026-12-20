@@ -73,6 +73,16 @@ let _loadActive = 0;
 function _pumpLoadQueue() {
   _loadQueue.sort((a, b) => a.priority - b.priority);
   while (_loadActive < 4 && _loadQueue.length) {
+    // v3.58: background streaming must not lag early gameplay —
+    // priority>=5 jobs wait until __bgLoadNotBefore (set 25s after
+    // match start), never run while essential jobs are queued, and
+    // run max 2 at a time.
+    const head = _loadQueue[0];
+    if (head.priority >= 5) {
+      const waitMs = (window.__bgLoadNotBefore || 0) - Date.now();
+      if (waitMs > 0) { setTimeout(_pumpLoadQueue, Math.min(waitMs, 5000)); return; }
+      if (_loadActive >= 2) return;
+    }
     const job = _loadQueue.shift();
     _loadActive++; window.__loadStats.active = _loadActive;
     job.run(() => { _loadActive--; window.__loadStats.active = _loadActive; _pumpLoadQueue(); });
@@ -1310,7 +1320,7 @@ class ZombieManager {
       // so the new clips get filtered against the full intersection.
       this._filterClipBones();
       this._queueWarm(DEFERRED_TYPES);
-    });
+    }, true);
   }
 
   // Loading-screen progress: wave-1 only (the deferred assets are NOT
@@ -1454,7 +1464,7 @@ class ZombieManager {
 
   // v3.22 — generic loader for one set (wave-1 or deferred). onDone runs
   // when every file in the set has loaded (or failed).
-  _loadSet(typeKeys, clipNames, onDone) {
+  _loadSet(typeKeys, clipNames, onDone, background) {
     if (typeof THREE.FBXLoader === 'undefined') {
       console.error('[Zombies] FBXLoader unavailable — zombies cannot load.');
       return;
@@ -1512,7 +1522,7 @@ class ZombieManager {
       }, (err) => {
         console.error('[Zombies] Failed to load', ZOMBIE_TYPES[key].file, err);
         doneOne('t:' + key);
-      }, { timeoutMs: 15000, retries: 2 });
+      }, { timeoutMs: 15000, retries: 2, priority: background ? 5 : 1 });
     }
     // --- animation clips (shared across types) ---
     for (const name of clipNames) {
@@ -1545,7 +1555,7 @@ class ZombieManager {
       }, (err) => {
         console.error('[Zombies] Failed to load clip', ZOMBIE_CLIPS[name], err);
         doneOne('c:' + name);
-      }, { timeoutMs: 15000, retries: 2 });
+      }, { timeoutMs: 15000, retries: 2, priority: background ? 5 : 1 });
     }
   }
 

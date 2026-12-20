@@ -1034,7 +1034,7 @@ class PlayerOperator {
       }, (err) => {
         this._leonTexLoading[spec.key] = false;
         console.warn('[Player] Texture ' + spec.url + ' failed after retries — keeping fallback, will retry on the timer');
-      }, { timeoutMs: 15000, retries: 2 });
+      }, { timeoutMs: 15000, retries: 2, priority: deferredOnly ? 5 : 1 });
     };
     for (const spec of LEON_TEX) loadLeonTex(spec);
     // Post-match retry: every 15 s, re-attempt any Leon texture still

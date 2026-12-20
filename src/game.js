@@ -199,6 +199,7 @@ class OutbreakGame {
     }
     // Deferred loads run in the background during wave 1 (after
     // gameplayStart, so they don't count toward the initial download).
+    window.__bgLoadNotBefore = Date.now() + 25000; // v3.58: no bg-download lag early
     if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad();
     if (this.player && this.player.loadStuntAnims) this.player.loadStuntAnims();
     this.notify('MISSION START: DEFEND QUARANTINE SECTOR 04');

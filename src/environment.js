@@ -451,7 +451,7 @@ class CityEnvironment {
     // Dark base layer first (shadowed underside).
     for (const [px, py, r] of puffs) {
       const g = x.createRadialGradient(px, py + r * 0.35, 0, px, py + r * 0.35, r);
-      g.addColorStop(0, 'rgba(38,42,52,0.55)');
+      g.addColorStop(0, 'rgba(38,42,52,0.38)');
       g.addColorStop(1, 'rgba(38,42,52,0)');
       x.fillStyle = g;
       x.beginPath(); x.arc(px, py + r * 0.35, r, 0, Math.PI * 2); x.fill();
@@ -460,8 +460,8 @@ class CityEnvironment {
     for (const [px, py, r] of puffs) {
       const g = x.createRadialGradient(px, py - r * 0.45, r * 0.1, px, py, r);
       const top = seedDark ? '150,158,175' : '175,183,200';
-      g.addColorStop(0, `rgba(${top},0.50)`);
-      g.addColorStop(0.55, 'rgba(105,112,128,0.42)');
+      g.addColorStop(0, `rgba(${top},0.38)`);
+      g.addColorStop(0.55, 'rgba(105,112,128,0.30)');
       g.addColorStop(1, 'rgba(70,76,92,0)');
       x.fillStyle = g;
       x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill();
@@ -470,7 +470,7 @@ class CityEnvironment {
     for (const [px, py, r] of puffs) {
       if (Math.random() < 0.45) continue;
       const g = x.createRadialGradient(px, py - r * 0.72, 0, px, py - r * 0.72, r * 0.55);
-      g.addColorStop(0, 'rgba(215,222,238,0.34)');
+      g.addColorStop(0, 'rgba(215,222,238,0.22)');
       g.addColorStop(1, 'rgba(215,222,238,0)');
       x.fillStyle = g;
       x.beginPath(); x.arc(px, py - r * 0.72, r * 0.55, 0, Math.PI * 2); x.fill();
@@ -504,20 +504,20 @@ class CityEnvironment {
         uniform float uFlash;
         void main() {
           float h = clamp(vDir.y, -0.08, 1.0);
-          vec3 horizon = vec3(0.105, 0.098, 0.110); // smoky grey
-          vec3 mid     = vec3(0.045, 0.052, 0.070); // storm grey-blue
-          vec3 zenith  = vec3(0.016, 0.020, 0.032); // near-black storm top
+          vec3 horizon = vec3(0.16, 0.14, 0.15); // smoky grey
+          vec3 mid     = vec3(0.075, 0.085, 0.11); // storm grey-blue
+          vec3 zenith  = vec3(0.035, 0.045, 0.07); // near-black storm top
           vec3 col = mix(horizon, mid, smoothstep(0.0, 0.30, h));
           col = mix(col, zenith, smoothstep(0.28, 0.85, h));
           // Orange-red glow of a distant burning city, stronger on
           // one side of the horizon, hugging the skyline.
-          vec2 flat = normalize(vDir.xz + vec2(0.0001));
-          float side = 0.45 + 0.55 * max(dot(flat, normalize(vec2(-0.7, -0.7))), 0.0);
+          vec2 horizDir = normalize(vDir.xz + vec2(0.0001));
+          float side = 0.45 + 0.55 * max(dot(horizDir, normalize(vec2(-0.7, -0.7))), 0.0);
           float band = pow(clamp(1.0 - abs(h - 0.015) / 0.16, 0.0, 1.0), 2.2);
           col += vec3(0.42, 0.15, 0.045) * band * side;
           col += vec3(0.20, 0.07, 0.02) * pow(clamp(1.0 - h / 0.4, 0.0, 1.0), 2.0) * side;
           // Lightning flash lifts the whole sky, strongest low.
-          col += vec3(0.60, 0.66, 0.82) * uFlash * (0.30 + 0.70 * pow(1.0 - h, 2.0));
+          col += vec3(0.85, 0.92, 1.15) * uFlash * (0.30 + 0.70 * pow(1.0 - h, 2.0));
           gl_FragColor = vec4(col, 1.0);
         }`
     });
@@ -550,6 +550,7 @@ class CityEnvironment {
     moon.position.copy(moonDir.multiplyScalar(112));
     moon.scale.set(15, 15, 1);
     moon.renderOrder = -8;
+    moon.frustumCulled = false;
     this.scene.add(moon);
 
     // Storm clouds: 3 texture variants, HIGH only, slow drift.
@@ -561,20 +562,21 @@ class CityEnvironment {
       const base = new THREE.Color(0x8b94a6);
       const mat = new THREE.SpriteMaterial({
         map: cloudTexes[i % 3], color: base.clone(), transparent: true,
-        opacity: 0.82 + Math.random() * 0.16, depthWrite: false, fog: false
+        opacity: 0.50 + Math.random() * 0.20, depthWrite: false, depthTest: false, fog: false
       });
       const cloud = new THREE.Sprite(mat);
       const ang = Math.random() * Math.PI * 2;
-      const rad = 30 + Math.random() * 62;
+      const rad = 15 + Math.random() * 65;
       cloud.position.set(
         Math.cos(ang) * rad,
-        58 + Math.random() * 30,          // high sky only
+        64 + Math.random() * 28,          // high sky only
         Math.sin(ang) * rad
       );
-      const w = 52 + Math.random() * 48;
+      const w = 78 + Math.random() * 62;
       cloud.scale.set(w, w * 0.42, 1);
       cloud.renderOrder = -7;
-      cloud.userData.speed = 0.5 + Math.random() * 0.8;
+      cloud.frustumCulled = false;
+      cloud.userData.speed = 0.22 + Math.random() * 0.35;
       cloud.userData.baseColor = base;
       this.scene.add(cloud);
       this.clouds.push(cloud);
@@ -583,7 +585,7 @@ class CityEnvironment {
     // Lightning bolt group (rebuilt per strike, hidden between).
     this._boltGroup = new THREE.Group();
     this._boltGroup.visible = false;
-    this._boltGroup.renderOrder = -6;
+    this._boltGroup.renderOrder = -5;
     this.scene.add(this._boltGroup);
 
     this._nextLightning = 10 + Math.random() * 8;
@@ -639,18 +641,18 @@ class CityEnvironment {
       geo.setIndex(idx);
       const mat = new THREE.MeshBasicMaterial({
         color: 0xdfe9ff, transparent: true, opacity,
-        blending: THREE.AdditiveBlending, depthWrite: false,
+        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
         side: THREE.DoubleSide, fog: false
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.frustumCulled = false;
-      mesh.renderOrder = -6;
+      mesh.renderOrder = -5;
       this._boltGroup.add(mesh);
       return mat;
     };
     this._boltMats = [
-      ribbon(pts, 0.55, 0.95),   // bright core
-      ribbon(pts, 1.9, 0.30)     // soft glow sheath
+      ribbon(pts, 1.15, 1.0),   // bright core
+      ribbon(pts, 3.4, 0.42)     // soft glow sheath
     ];
     // 2-3 branches splitting off the main channel.
     const branches = 2 + (Math.random() < 0.6 ? 1 : 0);
@@ -667,7 +669,7 @@ class CityEnvironment {
         cur.z += (Math.random() - 0.5) * 2.4;
         bpts.push(cur.clone());
       }
-      this._boltMats.push(ribbon(bpts, 0.28, 0.8));
+      this._boltMats.push(ribbon(bpts, 0.55, 0.9));
     }
     this._boltBaseOpacity = this._boltMats.map(m => m.opacity);
   }
@@ -675,7 +677,7 @@ class CityEnvironment {
   _triggerLightning() {
     this._buildBolt();
     this._boltGroup.visible = true;
-    const seq = [[0, 1.0], [0.07, 0.15], [0.14, 0.95], [0.26, 0.25], [0.38, 0.6], [0.55, 0.0]];
+    const seq = [[0, 1.0], [0.09, 0.25], [0.18, 1.0], [0.34, 0.35], [0.5, 0.85], [0.68, 0.3], [0.9, 0.0]];
     this._flashSeq = seq;
     this._flashStart = this._skyTime;
     const delay = 700 + Math.random() * 1800;
@@ -718,7 +720,7 @@ class CityEnvironment {
       this._nextLightning = this._skyTime + 22 + Math.random() * 34;
     }
 
-    this.skyUniforms.uFlash.value = flash * 0.55;
+    this.skyUniforms.uFlash.value = flash;
     if (this._boltMats && this._boltGroup.visible) {
       this._boltMats.forEach((m, i) => { m.opacity = this._boltBaseOpacity[i] * flash; });
     }
@@ -726,14 +728,14 @@ class CityEnvironment {
     if (this.clouds) {
       for (const cloud of this.clouds) {
         const b = cloud.userData.baseColor;
-        const lift = flash * 0.85;
+        const lift = flash * 1.25;
         cloud.material.color.setRGB(
           Math.min(b.r + lift, 1.6), Math.min(b.g + lift, 1.65), Math.min(b.b + lift * 1.1, 1.8));
       }
     }
-    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 0.8;
-    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 1.0;
-    if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 1.4;
+    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 1.7;
+    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 2.1;
+    if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 2.8;
   }
 
   initAtmosphereParticles() {
