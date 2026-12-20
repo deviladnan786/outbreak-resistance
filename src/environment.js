@@ -13,6 +13,9 @@ class CityEnvironment {
     this.initDecorations();
     this.initAtmosphereParticles();
     this.collectShootables();
+    // v3.55: sky AFTER collectShootables so dome/clouds/moon/stars are
+    // never bullet targets.
+    this.initSky();
   }
 
   // Meshes bullets can hit (walls, barriers, crates, lamps, ground).
@@ -32,7 +35,13 @@ class CityEnvironment {
     // colours (the emissive lift was washing them whitish, so it was
     // removed; visibility now comes from the light, not a self-glow).
     const ambientLight = new THREE.AmbientLight(0x2a3648, 1.2);
+    this.ambientLight = ambientLight;
     this.scene.add(ambientLight);
+
+    // v3.55: sky-bounce fill so ground light matches the night sky
+    // (blue from above, near-black ground bounce).
+    this.hemiLight = new THREE.HemisphereLight(0x2c4066, 0x0b0e14, 0.55);
+    this.scene.add(this.hemiLight);
 
     // Directional moonlight with soft shadows
     const moonLight = new THREE.DirectionalLight(0x5588cc, 1.2);
@@ -418,6 +427,198 @@ class CityEnvironment {
     this.scene.add(signGroup);
   }
 
+  // v3.55 — NIGHT SKY: procedural gradient dome + stars + moon +
+  // slow-drifting cloud sprites + occasional distant lightning.
+  // No textures to download (canvas-generated), ~20 draw calls total,
+  // mobile/Chromebook-safe. Lightning flash boosts sky + scene lights
+  // briefly; soft synthesized thunder follows 0.8–2.5s later (distant).
+  initSky() {
+    // Gradient dome: horizon haze -> deep blue-black zenith.
+    this.skyUniforms = { uFlash: { value: 0 } };
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec3 vDir;
+        uniform float uFlash;
+        void main() {
+          float h = clamp(vDir.y, -0.08, 1.0);
+          vec3 horizon = vec3(0.086, 0.129, 0.208);  // blue-grey haze
+          vec3 mid     = vec3(0.039, 0.071, 0.141);  // deep blue
+          vec3 zenith  = vec3(0.012, 0.024, 0.055);  // blue-black, not pure black
+          vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, h));
+          col = mix(col, zenith, smoothstep(0.25, 0.85, h));
+          // faint city-glow band just above the horizon
+          col += vec3(0.05, 0.045, 0.03) * pow(1.0 - abs(h - 0.03), 14.0);
+          // distant lightning: whole-sky lift, stronger near horizon
+          col += vec3(0.55, 0.62, 0.78) * uFlash * (0.35 + 0.65 * pow(1.0 - h, 2.0));
+          gl_FragColor = vec4(col, 1.0);
+        }`
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 24, 14), skyMat);
+    dome.renderOrder = -10;
+    dome.frustumCulled = false;
+    this.scene.add(dome);
+
+    // Stars (upper hemisphere points, cheap).
+    const starCount = 420;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const az = Math.random() * Math.PI * 2;
+      const el = Math.asin(0.18 + Math.random() * 0.82); // keep above horizon haze
+      const r = 114;
+      starPos[i * 3] = Math.cos(az) * Math.cos(el) * r;
+      starPos[i * 3 + 1] = Math.sin(el) * r;
+      starPos[i * 3 + 2] = Math.sin(az) * Math.cos(el) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+      color: 0xcdd9ee, size: 1.4, sizeAttenuation: false,
+      transparent: true, opacity: 0.75, depthWrite: false, fog: false
+    }));
+    stars.renderOrder = -9;
+    stars.frustumCulled = false;
+    this.scene.add(stars);
+
+    // Moon sprite in the moonLight direction (25,40,20) so light and
+    // visible moon agree. Canvas disc + halo, no download.
+    const moonCanvas = document.createElement('canvas');
+    moonCanvas.width = moonCanvas.height = 256;
+    const mctx = moonCanvas.getContext('2d');
+    const halo = mctx.createRadialGradient(128, 128, 30, 128, 128, 128);
+    halo.addColorStop(0, 'rgba(200,218,245,0.55)');
+    halo.addColorStop(0.45, 'rgba(160,185,225,0.16)');
+    halo.addColorStop(1, 'rgba(140,170,220,0)');
+    mctx.fillStyle = halo;
+    mctx.fillRect(0, 0, 256, 256);
+    const disc = mctx.createRadialGradient(112, 112, 8, 128, 128, 46);
+    disc.addColorStop(0, '#f4f7fc');
+    disc.addColorStop(0.8, '#dbe4f2');
+    disc.addColorStop(1, '#b9c7dd');
+    mctx.fillStyle = disc;
+    mctx.beginPath(); mctx.arc(128, 128, 45, 0, Math.PI * 2); mctx.fill();
+    mctx.fillStyle = 'rgba(150,165,190,0.35)';
+    [[108, 104, 9], [146, 132, 12], [122, 152, 7], [152, 102, 6]].forEach(([x, y, r]) => {
+      mctx.beginPath(); mctx.arc(x, y, r, 0, Math.PI * 2); mctx.fill();
+    });
+    const moonTex = new THREE.CanvasTexture(moonCanvas);
+    const moon = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: moonTex, transparent: true, depthWrite: false, fog: false
+    }));
+    const moonDir = new THREE.Vector3(25, 40, 20).normalize();
+    moon.position.copy(moonDir.multiplyScalar(112));
+    moon.scale.set(17, 17, 1);
+    moon.renderOrder = -8;
+    this.scene.add(moon);
+
+    // Clouds: one soft-blob canvas texture, dark sprites drifting slowly.
+    const cloudCanvas = document.createElement('canvas');
+    cloudCanvas.width = 256; cloudCanvas.height = 128;
+    const cctx = cloudCanvas.getContext('2d');
+    for (let i = 0; i < 26; i++) {
+      const x = 34 + Math.random() * 188;
+      const y = 44 + Math.random() * 42;
+      const r = 20 + Math.random() * 34;
+      const g = cctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.20)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      cctx.fillStyle = g;
+      cctx.beginPath(); cctx.arc(x, y, r, 0, Math.PI * 2); cctx.fill();
+    }
+    const cloudTex = new THREE.CanvasTexture(cloudCanvas);
+    this.clouds = [];
+    for (let i = 0; i < 14; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: cloudTex, color: 0x33455f, transparent: true,
+        opacity: 0.34 + Math.random() * 0.22, depthWrite: false, fog: false
+      });
+      const cloud = new THREE.Sprite(mat);
+      cloud.position.set(
+        (Math.random() - 0.5) * 180,
+        44 + Math.random() * 26,
+        (Math.random() - 0.5) * 180
+      );
+      const w = 38 + Math.random() * 36;
+      cloud.scale.set(w, w * 0.34, 1);
+      cloud.renderOrder = -7;
+      cloud.userData.speed = 0.55 + Math.random() * 0.7; // slow drift m/s
+      this.scene.add(cloud);
+      this.clouds.push(cloud);
+    }
+
+    // Lightning state: first strike 14–24s in (so players see it),
+    // then every 25–60s. Flash = short double/triple flicker envelope.
+    this._nextLightning = 14 + Math.random() * 10;
+    this._flashSeq = null;   // [[offsetSec, intensity], ...]
+    this._flashStart = 0;
+    this._skyTime = 0;
+    this._baseAmbient = this.ambientLight ? this.ambientLight.intensity : 1.2;
+    this._baseHemi = this.hemiLight ? this.hemiLight.intensity : 0.55;
+    this._baseMoon = this.moonLight ? this.moonLight.intensity : 1.2;
+  }
+
+  _triggerLightning() {
+    // Double/triple flicker like real distant lightning.
+    const seq = [[0, 0.85], [0.09, 0.12], [0.16, 1.0], [0.30, 0.18]];
+    if (Math.random() < 0.5) seq.push([0.42, 0.55], [0.58, 0.0]);
+    else seq.push([0.48, 0.0]);
+    this._flashSeq = seq;
+    this._flashStart = this._skyTime;
+    // Thunder arrives late + soft = far away, not annoying.
+    const delay = 800 + Math.random() * 1700;
+    setTimeout(() => {
+      if (window.soundEngine && window.soundEngine.playThunder) {
+        window.soundEngine.playThunder();
+      }
+    }, delay);
+  }
+
+  _updateSky(delta) {
+    if (!this.skyUniforms) return;
+    this._skyTime += delta;
+
+    if (this.clouds) {
+      for (const cloud of this.clouds) {
+        cloud.position.x += cloud.userData.speed * delta;
+        if (cloud.position.x > 100) cloud.position.x = -100;
+      }
+    }
+
+    let flash = 0;
+    if (this._flashSeq) {
+      const t = this._skyTime - this._flashStart;
+      const seq = this._flashSeq;
+      if (t >= seq[seq.length - 1][0]) {
+        this._flashSeq = null;
+      } else {
+        for (let i = 0; i < seq.length - 1; i++) {
+          if (t >= seq[i][0] && t < seq[i + 1][0]) {
+            const k = (t - seq[i][0]) / (seq[i + 1][0] - seq[i][0]);
+            flash = seq[i][1] + (seq[i + 1][1] - seq[i][1]) * k;
+            break;
+          }
+        }
+      }
+    } else if (this._skyTime >= this._nextLightning) {
+      this._triggerLightning();
+      this._nextLightning = this._skyTime + 25 + Math.random() * 35;
+    }
+
+    this.skyUniforms.uFlash.value = flash * 0.5;
+    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 0.65;
+    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 0.8;
+    if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 1.1;
+  }
+
   initAtmosphereParticles() {
     // Subtle night ash/rain embers floating in the spotlight
     const particleCount = 200;
@@ -444,6 +645,9 @@ class CityEnvironment {
   }
 
   update(delta, time) {
+    // v3.55: clouds drift + distant lightning.
+    this._updateSky(delta);
+
     // Pulse emergency beacon
     if (this.emergencyLight) {
       this.emergencyLight.intensity = 1.0 + Math.sin(time * 6) * 0.8;

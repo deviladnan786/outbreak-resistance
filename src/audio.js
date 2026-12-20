@@ -685,6 +685,47 @@ class SoundEngine {
     noise.start();
   }
 
+  // v3.55: distant thunder — synthesized brown-noise rumble, no audio
+  // file/licence needed. Soft + low (master is 0.35, peak here ~0.16),
+  // slow attack so it reads as far away, never startling.
+  playThunder() {
+    if (!this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const dur = 3.6;
+    const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < data.length; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.02 * white) / 1.02; // brown-ish
+      data[i] = last * 3.2;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(75, now + dur);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.35);
+    gain.gain.setValueAtTime(0.16, now + 0.8);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(lp); lp.connect(gain); gain.connect(this.masterGain);
+    src.start(now); src.stop(now + dur);
+    // Sub rumble underneath.
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(48, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 2.2);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.0001, now);
+    oGain.gain.exponentialRampToValueAtTime(0.05, now + 0.4);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
+    osc.connect(oGain); oGain.connect(this.masterGain);
+    osc.start(now); osc.stop(now + 2.7);
+  }
+
   // Realistic Multi-Stage Weapon Reload Foley
   // Hit marker tick: real click sample; headshot gets a second tick.
   playHit(headshot = false) {

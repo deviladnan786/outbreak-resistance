@@ -434,8 +434,10 @@ class OutbreakGame {
 
   initThree() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x06080c);
-    this.scene.fog = new THREE.FogExp2(0x06080c, 0.024);
+    // v3.55: deep blue-black night (not pure black) — matches the sky
+    // dome gradient horizon in environment.js initSky().
+    this.scene.background = new THREE.Color(0x0a1220);
+    this.scene.fog = new THREE.FogExp2(0x0a1220, 0.022);
 
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.2, 140);
     this.camera.position.set(0, this.camBaseHeight, this.camBaseOffsetZ);
