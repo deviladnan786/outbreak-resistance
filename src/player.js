@@ -3313,7 +3313,11 @@ class PlayerOperator {
 
     // Gravity & Ground Snapping (Disabled during Shootdodge, Wall Runs, and Flying Dropkick to prevent premature landing aborts!)
     if (!this.isWallRunning && !this.isShootdodging && !this.isDropkicking && (!this.isWallBackflipping || (1.0 - (this.wallFlipTimer / this.wallFlipDuration)) >= 0.36)) {
-      if (!this.isGrounded || this.position.y > this.currentGroundY) {
+      // v3.79 plate se utarte waqt chhota step-down gravity se girna
+      // nahi lagega; neeche smooth snap movement ke baad hota hai.
+      const plateStepDown = this.isGrounded && this.position.y > this.currentGroundY &&
+        this.position.y - this.currentGroundY <= 0.42;
+      if (!plateStepDown && (!this.isGrounded || this.position.y > this.currentGroundY)) {
         this.velocityY -= this.gravity * delta;
         this.position.y += this.velocityY * delta;
 
@@ -3389,6 +3393,20 @@ class PlayerOperator {
       // Guarantees player glides smoothly along walls and NEVER gets stuck or penetrates obstacles!
       if (environment && environment.resolveCollisions) {
         environment.resolveCollisions(this.position, this.velocity, this.radius, this.position.y, this.isWallRunning ? this.activeWallObs : null);
+      }
+    }
+
+    // v3.79 movement ke BAAD ground phir check karo: uthi/moti plate
+    // par pair usi frame upar step-up kare, plate ke andar dhansa na
+    // dikhe. Rate limited hai taaki uchhal na lage; collision nahi,
+    // isliye unchi plate par atakna bhi nahi hota.
+    if (environment && environment.getGroundHeightAt) {
+      this.currentGroundY = environment.getGroundHeightAt(this.position.x, this.position.z, this.radius);
+      if (this.isGrounded && !this.isWallRunning && !this.isShootdodging && !this.isDropkicking) {
+        const diff = this.currentGroundY - this.position.y;
+        const maxStep = (diff > 0 ? 6.5 : 3.4) * delta; // moti plate par bhi pair andar na ghuse
+        this.position.y += Math.max(-maxStep, Math.min(maxStep, diff));
+        if (Math.abs(this.currentGroundY - this.position.y) < 0.002) this.position.y = this.currentGroundY;
       }
     }
 

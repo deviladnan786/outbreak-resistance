@@ -566,6 +566,12 @@ class SoundEngine {
   // only the nearest zombie ever groaned). Kept as no-op.
   playGroan() { /* replaced by syncZombieGroans */ }
 
+  // v3.79 parasite first-entry warning: wahi ear-passed common attack
+  // awaaz, pitch change bilkul nahi, bas warning ke liye thodi tez.
+  playParasiteWarning() {
+    this.playSample('commonAttack', 1.0);
+  }
+
   // Attack voice for THIS zombie; independent source, others keep going.
   playZombieAttack(typeKey) {
     this.playSample(this._nextVoice(typeKey, 'attack'), 0.85);

@@ -697,6 +697,7 @@ class OutbreakGame {
     zm.totalXP = 0;
     zm.level = 1;
     zm.wave = 0;
+    zm._parasiteIntroduced = false; // v3.79 restart par parasite banner phir ek baar
     zm.gameOver = false;
     zm.breakActive = false;
     zm.updateWaveHUD();
@@ -1467,6 +1468,22 @@ class OutbreakGame {
     } catch (err) {
       console.warn('[CrazyGames] SDK Init skipped (running in local sandbox):', err);
     }
+  }
+
+  // v3.79 STEP 2 — special zombie pehli baar aaye to lower-third naam
+  // banner. Koi pause/cutscene/camera-move nahi: player khelta rehta hai.
+  showThreatBanner(name, sub) {
+    const banner = document.getElementById('threat-banner');
+    if (!banner) return;
+    const nameEl = document.getElementById('threat-banner-name');
+    const subEl = document.getElementById('threat-banner-sub');
+    if (nameEl) nameEl.textContent = name || 'PARASITE';
+    if (subEl) subEl.textContent = sub || 'FAST HOSTILE INBOUND';
+    banner.classList.remove('show');
+    void banner.offsetWidth; // animation restart
+    banner.classList.add('show');
+    clearTimeout(this._threatBannerTimer);
+    this._threatBannerTimer = setTimeout(() => banner.classList.remove('show'), 3400);
   }
 
   notify(text) {

@@ -1194,8 +1194,15 @@ class Zombie {
       // (hit/fall clips that sink deep) keep the full lift.
       let lift = Math.max(0, 0.02 - minFootY);
       if (this.state === 'chase' || this.state === 'attack') lift = Math.min(lift, 0.08);
+      // v3.79 uthi/moti plate par zombie ke pair bhi plate ke upar:
+      // ground height lift me jud jati hai, pair andar nahi ghusta.
+      // Crawler ka shareer bhi plate ke saath uthta hai.
+      const plateY = (environment && environment.getGroundHeightAt)
+        ? environment.getGroundHeightAt(this.scene.position.x, this.scene.position.z, this.cfg.radius) : 0;
+      lift += plateY;
       const prevY = this.scene.position.y || 0;
-      this.scene.position.y = prevY + (lift - prevY) * Math.min(1, dt * 6); // v3.45 gentler bob
+      const rate = Math.abs(lift - prevY) > 0.05 ? 16 : 6; // plate step-up tez, bob naram
+      this.scene.position.y = prevY + (lift - prevY) * Math.min(1, dt * rate);
     }
     if (this._crawlHitSlowT > 0) this._crawlHitSlowT -= dt;
 
@@ -1493,6 +1500,7 @@ class ZombieManager {
     this.breakTimer = 3.0;    // first wave after 3s
     this.breakActive = true;
     this.kills = 0;
+    this._parasiteIntroduced = false; // v3.79 pehli parasite entry banner sirf ek baar/match
     this.totalXP = 0;
     this.level = 1;
     this.gameOver = false;
@@ -1988,6 +1996,21 @@ class ZombieManager {
     zombie.scene.rotation.y = Math.atan2(g.ix, g.iz);
     this.zombies.push(zombie);
     if (this.environment.warnGate) this.environment.warnGate(pick.i);
+    // v3.79 STEP 2: parasite pehli baar gate se daudta aaye to naam
+    // banner + khatarnak attack awaaz. Khel/camera nahi rukta. Ladki,
+    // crawler aur aam zombies ka koi banner nahi. Restart par flag
+    // game.restartMatch reset karta hai, isliye har match me ek baar.
+    if (typeKey === 'parasite' && !this._parasiteIntroduced) {
+      this._parasiteIntroduced = true;
+      if (this.game && this.game.showThreatBanner) {
+        this.game.showThreatBanner('PARASITE', 'FAST HOSTILE INBOUND');
+      }
+      if (window.soundEngine && window.soundEngine.playParasiteWarning) {
+        window.soundEngine.playParasiteWarning();
+      } else if (window.soundEngine && window.soundEngine.playZombieAttack) {
+        window.soundEngine.playZombieAttack('parasite');
+      }
+    }
   }
 
   spawnMarker(x, z) {

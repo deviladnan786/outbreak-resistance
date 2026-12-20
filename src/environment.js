@@ -7,6 +7,7 @@ class CityEnvironment {
     this.scene = scene;
     this._maxAniso = Math.max(4, Math.min(16, maxAnisotropy || 8)); // v3.78
     this.obstacles = []; // Array of collision boxes: { x, z, width, depth, height, mesh }
+    this._groundPlates = []; // v3.79 uthi plates/malba: pair upar follow karein, andar na ghusein
     this.lights = [];
     this.initLighting();
     this.initGround();
@@ -274,6 +275,13 @@ class CityEnvironment {
       dummy.scale.set(sc, rr(0.7, 1.5), sc * rr(0.65, 1.05));
       dummy.updateMatrix();
       slabs.setMatrixAt(placed++, dummy.matrix);
+      // v3.79 plate ki asal top surface yaad rakho: player/zombie ke
+      // pair is par step-up karenge, plate ke andar nahi ghusenge.
+      this._groundPlates.push({
+        kind: 'slab', x, z, reach: sc * 1.3 + 0.25, topLocal: 0.03,
+        matrix: dummy.matrix.clone(),
+        inverse: new THREE.Matrix4().getInverse(dummy.matrix)
+      });
     }
     slabs.count = placed;
     slabs.receiveShadow = true;
@@ -549,7 +557,7 @@ class CityEnvironment {
       makeWallTex(777001, ['#4d545e', '#454e58', '#363e48']),
       makeWallTex(135791, ['#47525e', '#3f4a56', '#323b45'])
     ].map((tex) => new THREE.MeshStandardMaterial({
-      map: tex, bumpMap: tex, bumpScale: 0.05, roughness: 0.96, metalness: 0.02
+      map: tex, bumpMap: tex, bumpScale: 0.025, // v3.79 camera-move texture shimmer aur kam roughness: 0.96, metalness: 0.02
     }));
     let wallMatIdx = 0;
     const wallMat = wallMats[0];
@@ -560,7 +568,7 @@ class CityEnvironment {
     const brokenTex = makeWallTex(99173, ['#525e6b', '#47525f', '#39434f']);
     brokenTex.repeat.set(0.4, 1);
     const plainConcreteMat = new THREE.MeshStandardMaterial({
-      map: brokenTex, bumpMap: brokenTex, bumpScale: 0.07,
+      map: brokenTex, bumpMap: brokenTex, bumpScale: 0.035, // v3.79 kinare stable
       color: 0xc9d2dc, roughness: 0.97, metalness: 0.02
     });
     const wallThickness = 1.5;
@@ -612,12 +620,15 @@ class CityEnvironment {
         heights.forEach((h, i) => {
           const along = c + side * (gapHalf + 0.08 - i * 0.27);
           const toothMat = plainConcreteMat;
-          // v3.77 flicker fix: pehle daant ki motai deewaar ke barabar thi,
-          // aage/peeche wale hisse deewaar se bilkul chipke (coplanar) the
-          // isiliye z-fighting flicker hota tha. Ab 0.1 patla (dono taraf
-          // halka dhansa hua toota kinara) aur neeche zameen me dhansa.
-          if (horiz) addBox(toothMat, 0.36, h + 0.12, wallThickness - 0.22, along, h / 2 - 0.06, fixed);
-          else addBox(toothMat, wallThickness - 0.22, h + 0.12, 0.36, fixed, h / 2 - 0.06, along);
+          // v3.79 FLICKER ROOT CAUSE: teeno daant ek dusre ke upar
+          // overlap karte hain aur v3.78 tak teeno ki aage wali satah
+          // bilkul ek hi plane par thi — camera hilte hi overlap wale
+          // hisse me z-fighting flicker hota tha (Zakariya ne phir
+          // pakda). Ab har daant ki motai alag hai, isliye aage wali
+          // satahein 5cm ke farak par hain; koi do satah chipki nahi.
+          const toothDepth = wallThickness - 0.22 - i * 0.1; // 1.28 / 1.18 / 1.08
+          if (horiz) addBox(toothMat, 0.36, h + 0.12, toothDepth, along, h / 2 - 0.06, fixed);
+          else addBox(toothMat, toothDepth, h + 0.12, 0.36, fixed, h / 2 - 0.06, along);
         });
         // rubble pile at breach foot (sides only, path centre clear)
         for (let i = 0; i < 7; i++) {
@@ -640,14 +651,18 @@ class CityEnvironment {
       // v3.77 gap ke upar tooti hui patti (lintel) + latke hue tukde:
       // pehle gap upar tak khula tha, upar se aasmaan/building dikhti thi.
       // Motai deewaar se kam hai taaki aage wala hissa chipka na ho.
-      if (horiz) addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.22, c, wallHeight - 0.34, fixed);
-      else addBox(plainConcreteMat, wallThickness - 0.22, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c);
-      for (const [off, hh] of [[-0.72, 0.55], [-0.25, 0.34], [0.3, 0.62], [0.78, 0.4]]) {
+      // v3.79: lintel/latke tukde bhi daanton se alag plane par —
+      // pehle lintel ki satah daanton wali plane par thi aur latke
+      // tukde sirf 3mm peeche the, wahi upar flicker karta tha.
+      if (horiz) addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.48, c, wallHeight - 0.34, fixed);
+      else addBox(plainConcreteMat, wallThickness - 0.48, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c);
+      [[-0.72, 0.55], [-0.25, 0.34], [0.3, 0.62], [0.78, 0.4]].forEach(([off, hh], ci) => {
         const along = c + off;
         const y = wallHeight - 0.74 - hh / 2 + 0.06;
-        if (horiz) addBox(plainConcreteMat, 0.42, hh, wallThickness - 0.226, along, y, fixed);
-        else addBox(plainConcreteMat, wallThickness - 0.226, hh, 0.42, fixed, y, along);
-      }
+        const chunkDepth = wallThickness - 0.62 - ci * 0.07; // har tukda alag plane
+        if (horiz) addBox(plainConcreteMat, 0.42, hh, chunkDepth, along, y, fixed);
+        else addBox(plainConcreteMat, chunkDepth, hh, 0.42, fixed, y, along);
+      });
       // v3.76 gap ke saamne malba + tedhi salaiyaan: player ko dekh ke
       // lage rasta band hai, bahar nahi nikal sakta. Beech me neeche
       // wala hissa rakha hai jahan se zombie nikalta dikhe.
@@ -695,8 +710,8 @@ class CityEnvironment {
       }
       // gufa ki chhat (aasmaan/roshni andar na dikhe)
       const roof = horiz
-        ? addBox(caveMat, gapHalf * 2 + 2.9, 0.5, caveDepth, g.gx, 4.35, g.gz - g.iz * caveOut)
-        : addBox(caveMat, caveDepth, 0.5, gapHalf * 2 + 2.9, g.gx - g.ix * caveOut, 4.35, g.gz);
+        ? addBox(caveMat, gapHalf * 2 + 2.72, 0.5, caveDepth, g.gx, 4.35, g.gz - g.iz * caveOut)
+        : addBox(caveMat, caveDepth, 0.5, gapHalf * 2 + 2.72, g.gx - g.ix * caveOut, 4.35, g.gz);
       roof.castShadow = false; roof.receiveShadow = false;
       const bx = g.gx - g.ix * 5.6, bz = g.gz - g.iz * 5.6;
       const back = horiz ? addBox(caveMat, 6.5, 6.5, 1, bx, 3.25, bz)
@@ -705,8 +720,8 @@ class CityEnvironment {
       // gufa ka farsh — kaala dabba (pehle patli plane zameen se 2cm upar
       // thi, gap ke saamne neeche flicker karti thi)
       const floor = horiz
-        ? addBox(caveMat, gapHalf * 2 + 0.9, 0.09, caveDepth, g.gx, -0.025, g.gz - g.iz * caveOut)
-        : addBox(caveMat, caveDepth, 0.09, gapHalf * 2 + 0.9, g.gx - g.ix * caveOut, -0.025, g.gz);
+        ? addBox(caveMat, gapHalf * 2 + 0.9, 0.09, caveDepth, g.gx, -0.065, g.gz - g.iz * caveOut)
+        : addBox(caveMat, caveDepth, 0.09, gapHalf * 2 + 0.9, g.gx - g.ix * caveOut, -0.065, g.gz);
       floor.castShadow = false; floor.receiveShadow = false;
       // invisible wall: player gate se bahar nahi (zombie ke liye khula)
       this.obstacles.push(horiz
@@ -1352,6 +1367,14 @@ class CityEnvironment {
       dummy.scale.set(sc, sc * (0.5 + Math.random() * 0.8), sc);
       dummy.updateMatrix();
       rubble.setMatrixAt(placed++, dummy.matrix);
+      // v3.79 moti/unchi malba-plate par bhi pair upar step-up kare,
+      // andar na ghuse aur atakna bhi na ho (collision nahi hai).
+      const rubbleTop = new THREE.Vector3(0, 0.16, 0).applyMatrix4(dummy.matrix).y;
+      if (rubbleTop > 0.07) this._groundPlates.push({
+        kind: 'rubble', x, z, reach: sc * 1.05 + 0.25, topLocal: 0.16,
+        matrix: dummy.matrix.clone(),
+        inverse: new THREE.Matrix4().getInverse(dummy.matrix)
+      });
     }
     rubble.count = placed;
     rubble.receiveShadow = true;
@@ -2548,6 +2571,40 @@ class CityEnvironment {
         if (obs.height > highestGround) {
           highestGround = obs.height;
         }
+      }
+    }
+    // v3.79 uthi hui plates / mota malba: kinare par height dheere
+    // badhti hai (smooth step-up), beech me pair plate ki asal top
+    // surface par rehta hai. Koi horizontal collision nahi, isliye
+    // unchi plate par bhi atakna nahi hota.
+    if (this._groundPlates) {
+      const local = new THREE.Vector3();
+      const topPoint = new THREE.Vector3();
+      for (const plate of this._groundPlates) {
+        const dx = x - plate.x, dz = z - plate.z;
+        if (dx * dx + dz * dz > plate.reach * plate.reach) continue;
+        local.set(x, 0, z).applyMatrix4(plate.inverse);
+        let edge;
+        if (plate.kind === 'slab') {
+          edge = Math.hypot(local.x, local.z); // cylinder top radius = 1 local
+          if (edge > 1.30) continue;
+          topPoint.set(
+            Math.max(-1, Math.min(1, local.x)), plate.topLocal,
+            Math.max(-1, Math.min(1, local.z)));
+        } else {
+          edge = Math.max(Math.abs(local.x) / 0.5, Math.abs(local.z) / 0.375);
+          if (edge > 1.30) continue;
+          topPoint.set(
+            Math.max(-0.5, Math.min(0.5, local.x)), plate.topLocal,
+            Math.max(-0.375, Math.min(0.375, local.z)));
+        }
+        const topY = topPoint.applyMatrix4(plate.matrix).y;
+        if (topY <= highestGround) continue;
+        // kinare ke paas 0 -> 1 smooth ramp: pair achanak upar nahi
+        // uchhalta, chalte hue plate par chadh jata hai.
+        let t = Math.max(0, Math.min(1, (1.30 - edge) / 0.34)); // kinara aane se pehle poori unchai
+        t = t * t * (3 - 2 * t);
+        highestGround = Math.max(highestGround, topY * t);
       }
     }
     return highestGround;
