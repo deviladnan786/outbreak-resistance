@@ -966,28 +966,45 @@ class CityEnvironment {
     // applies so distance reads correctly.
     // v3.69: brighter facades so buildings read clearly at night;
     // far ring uses the same facade textures (tinted down), not blank grey.
+    // v3.71: fewer burning windows in the texture (kuch khidkiyon me aag
+    // nahi) so nearly every burning window can carry an animated flame or
+    // flickering glow instead of static orange.
     const facadeVariants = [
-      ['#5b6a7d', 0.055, { cols:5, rows:11 }],
-      ['#6b5f52', 0.04, { cols:4, rows:9, winW:0.46, winH:0.66, boarded:true }],
-      ['#4e6a72', 0.065, { cols:6, rows:13, winW:0.58, winH:0.5, bands:'h' }],
-      ['#746a5e', 0.03, { cols:4, rows:8, winW:0.62, winH:0.62, bands:'v' }],
-      ['#48586c', 0.05, { cols:7, rows:14, winW:0.5, winH:0.48 }],
-      ['#7d7a72', 0.035, { cols:5, rows:10, winW:0.44, winH:0.72, boarded:true }],
-      ['#55636e', 0.06, { cols:6, rows:11, winW:0.66, winH:0.44, bands:'h' }],
-      ['#66586a', 0.025, { cols:4, rows:12, winW:0.48, winH:0.56, bands:'v' }]
+      ['#5b6a7d', 0.030, { cols:5, rows:11 }],
+      ['#6b5f52', 0.022, { cols:4, rows:9, winW:0.46, winH:0.66, boarded:true }],
+      ['#4e6a72', 0.035, { cols:6, rows:13, winW:0.58, winH:0.5, bands:'h' }],
+      ['#746a5e', 0.018, { cols:4, rows:8, winW:0.62, winH:0.62, bands:'v' }],
+      ['#48586c', 0.028, { cols:7, rows:14, winW:0.5, winH:0.48 }],
+      ['#7d7a72', 0.020, { cols:5, rows:10, winW:0.44, winH:0.72, boarded:true }],
+      ['#55636e', 0.032, { cols:6, rows:11, winW:0.66, winH:0.44, bands:'h' }],
+      ['#66586a', 0.015, { cols:4, rows:12, winW:0.48, winH:0.56, bands:'v' }]
     ].map(([base, fire, style]) => makeFacade(base, fire, style));
     const facadeMats = facadeVariants.map(v =>
       new THREE.MeshBasicMaterial({ map: v.map, fog: false }));
     const farMats = facadeVariants.map(v =>
       new THREE.MeshBasicMaterial({ map: v.map, color: 0x8d9cae, fog: false }));
-    const roofMat = new THREE.MeshBasicMaterial({ color: 0x39465a, fog: false });
+    const roofMat = new THREE.MeshBasicMaterial({ color: 0x2a3648, fog: false });
     const poleDarkMat = new THREE.MeshBasicMaterial({ color: 0x1a222e, fog: false });
+    // v3.71: basic-material colours are treated as linear and brightened
+    // on output — roof slabs/poles rendered light grey (the grey border
+    // along building tops). Convert so hex = what you see.
+    [roofMat, poleDarkMat].forEach(m => m.color.convertSRGBToLinear());
+    farMats.forEach(m => m.color.convertSRGBToLinear());
 
     // ---- Merge helper: transformed boxes -> one geometry per material ----
     const buckets = new Map();
     const pushBox = (mat, w, h, d, px, py, pz, rotY = 0, tiltZ = 0) => {
       if (!buckets.has(mat)) buckets.set(mat, []);
       const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      // v3.71: roof face must not show the facade texture — that read as a
+      // grey/sky border along the top edge of some buildings. Sample the
+      // burnt-dark top strip of the facade canvas for upward faces.
+      {
+        const nor = g.attributes.normal, uvA = g.attributes.uv;
+        for (let vi = 0; vi < nor.count; vi++) {
+          if (nor.getY(vi) > 0.9) uvA.setXY(vi, 0.5, 0.995);
+        }
+      }
       const m = new THREE.Matrix4()
         .makeRotationFromEuler(new THREE.Euler(0, rotY, tiltZ))
         .setPosition(px, py, pz);
@@ -1033,34 +1050,30 @@ class CityEnvironment {
           pushBox(roofMat, w * rr(0.4, 0.65), 0.5, d * rr(0.4, 0.6),
             c.x, h - 0.2, c.z, rotY + rr(-0.25, 0.25), rr(-0.22, 0.22));
         }
-        // parapet lip on some
-        if (rnd() < 0.45) {
-          const c = local(0, 0, d / 2 - 0.3);
-          pushBox(roofMat, w, 0.9, 0.6, c.x, h - 0.1, c.z, rotY);
-        }
-        // Fire ONLY on actual burning windows of this facade variant:
-        // flame base sits exactly on that window's sill, on the facade plane.
-        if (rnd() < 0.62 && variant.fireWindows.length) {
+        // v3.71: parapet lip removed — the front-only grey bar across the
+        // top of some buildings read as a sky/grey border.
+        // Fire on (nearly) EVERY burning window of this facade, each with
+        // a kind: 'glow' = orange flicker only (door se bhi hilti lage),
+        // 'small' = chhoti laptein bahar, 'big' = badi laptein bahar.
+        // Flame base sits exactly on that window's sill, on the facade plane.
+        if (variant.fireWindows.length) {
           const usable = variant.fireWindows.filter(fw => {
             const yB = h - 0.5 - (fw.vTop + fw.hFrac) * h;
             return yB > 2.5 && yB < h - 2;
           });
-          const pool = usable.length ? usable : variant.fireWindows;
-          const nFire = rnd() < 0.3 ? 2 : 1;
-          const used = new Set();
-          for (let i = 0; i < nFire; i++) {
-            const fw = pool[Math.floor(rnd() * pool.length)];
-            const key = fw.u.toFixed(3) + '/' + fw.vTop.toFixed(3);
-            if (used.has(key)) continue;
-            used.add(key);
+          const pool = (usable.length ? usable : variant.fireWindows)
+            .slice().sort(() => rnd() - 0.5).slice(0, 4);
+          for (const fw of pool) {
             const lx = (fw.u - 0.5) * w;
             const yBottom = h - 0.5 - (fw.vTop + fw.hFrac) * h;
             const winW = fw.wFrac * w, winH = fw.hFrac * h;
             const c = local(lx, yBottom, d / 2);
+            const kr = rnd();
+            const kind = kr < 0.12 ? 'glow' : (kr < 0.60 ? 'small' : 'big');
             fireSpots.push({
-              x: c.x, y: yBottom, z: c.z, winW, winH, rotY,
+              x: c.x, y: yBottom, z: c.z, winW, winH, rotY, kind,
               nx: sinR, nz: cosR, tx: cosR, tz: -sinR,
-              smoke: rnd() < 0.35 // dhuaan sirf kisi-kisi me
+              smoke: kind === 'big' && rnd() < 0.30 // dhuaan sirf kisi-kisi me
             });
           }
         }
@@ -1072,6 +1085,17 @@ class CityEnvironment {
           const c = local(lx, yC, d / 2 + 0.25);
           blinkSpots.push({ x: c.x, y: yC, z: c.z, w: lw.wFrac * w, h: lw.hFrac * h });
         }
+      } else if (variant.fireWindows.length && rnd() < 0.85) {
+        // Far ring: flickering glow on a burning window so distant orange
+        // windows also move instead of sitting static.
+        const fw = variant.fireWindows[Math.floor(rnd() * variant.fireWindows.length)];
+        const lx = (fw.u - 0.5) * w;
+        const yBottom = h - 0.5 - (fw.vTop + fw.hFrac) * h;
+        const c = local(lx, yBottom, d / 2);
+        fireSpots.push({
+          x: c.x, y: yBottom, z: c.z, winW: fw.wFrac * w, winH: fw.hFrac * h,
+          rotY, kind: 'glow', nx: sinR, nz: cosR, tx: cosR, tz: -sinR, smoke: false
+        });
       }
     };
 
@@ -1094,7 +1118,7 @@ class CityEnvironment {
     ring(68, 84, 19, true);   // far ring, dark silhouettes
 
     // Rubble just outside the wall + scattered wreckage slabs.
-    const rubbleMat = new THREE.MeshBasicMaterial({ color: 0x3d4a5c, fog: false });
+    const rubbleMat = new THREE.MeshBasicMaterial({ color: 0x3d4a5c, fog: false }); rubbleMat.color.convertSRGBToLinear();
     for (let i = 0; i < 90; i++) {
       const side = Math.floor(rnd() * 4), t = rr(-38, 38), off = rr(34.5, 44);
       let px, pz;
@@ -1107,7 +1131,7 @@ class CityEnvironment {
 
     // v3.69: street lights outside the wall — poles merged, glow sprites
     // added later; some flicker/blink on-off.
-    const poleMat = new THREE.MeshBasicMaterial({ color: 0x2e3a4a, fog: false });
+    const poleMat = new THREE.MeshBasicMaterial({ color: 0x243040, fog: false }); poleMat.color.convertSRGBToLinear();
     const streetSpots = [];
     for (let side = 0; side < 4; side++) {
       for (let t = -36; t <= 36; t += 16) {
@@ -1239,12 +1263,16 @@ class CityEnvironment {
         blending: THREE.AdditiveBlending, opacity: 0.6, fog: false
       }));
       glow.position.set(f.x + f.nx * 0.4, f.y + f.winH * 0.55, f.z + f.nz * 0.4);
-      const gs = Math.max(2.2, f.winW * 2.4);
+      const gs = Math.max(2.2, f.winW * (f.kind === 'glow' ? 2.8 : 2.4));
       glow.scale.set(gs, gs * 0.85, 1);
       this.scene.add(glow);
-      this._cityFires.push({ sprite: glow, base: gs, phase: i * 1.7 });
-      // 3 tongues inside the window width + 1 licking outward
-      const tongues = [
+      this._cityFires.push({ sprite: glow, base: gs, phase: i * 1.7, kind: f.kind });
+      // Tongues by kind: glow = none (flicker only), small = chhoti laptein,
+      // big = badi laptein + 1 licking outward.
+      const tongues = f.kind === 'glow' ? [] : f.kind === 'small' ? [
+        { off: -0.18, wF: 0.62, hF: 1.5, out: 0.10, lean: 0 },
+        { off: 0.16,  wF: 0.55, hF: 1.15, out: 0.12, lean: -0.25, lift: 0.30 }
+      ] : [
         { off: -0.30, wF: 0.85, hF: 2.3, out: 0.10, lean: 0 },
         { off: 0,     wF: 1.05, hF: 3.2, out: 0.14, lean: 0 },
         { off: 0.30,  wF: 0.85, hF: 2.1, out: 0.10, lean: 0 },
@@ -1303,7 +1331,7 @@ class CityEnvironment {
         blending: THREE.AdditiveBlending, opacity: 0.85, fog: false
       }));
       sp.position.set(b.x, b.y, b.z);
-      sp.scale.set(4.5, 4.5, 1);
+      sp.scale.set(3.6, 3.6, 1);
       this.scene.add(sp);
       this._cityLamps.push({ sprite: sp, blink: b.blink, phase: i * 1.93 });
     });
@@ -1312,9 +1340,13 @@ class CityEnvironment {
   _updateOutsideCity(delta, time) {
     if (this._cityFires) {
       for (const f of this._cityFires) {
-        const flick = 0.82 + 0.18 * Math.sin(time * 7 + f.phase) * Math.sin(time * 3.1 + f.phase * 2);
-        f.sprite.material.opacity = 0.55 * flick;
-        const s = f.base * (0.94 + 0.10 * flick);
+        // Glow-only windows flicker hard so the orange visibly moves even
+        // from far; flame windows keep a gentler breathing glow.
+        const amp = f.kind === 'glow' ? 0.45 : 0.18;
+        const flick = (1 - amp) + amp * Math.sin(time * 7 + f.phase) * Math.sin(time * 3.1 + f.phase * 2)
+          + (f.kind === 'glow' ? 0.18 * Math.sin(time * 13.7 + f.phase * 3.3) : 0);
+        f.sprite.material.opacity = (f.kind === 'glow' ? 0.72 : 0.55) * Math.max(0.25, flick);
+        const s = f.base * (0.90 + 0.16 * flick);
         f.sprite.scale.set(s, s * 0.8, 1);
       }
     }
