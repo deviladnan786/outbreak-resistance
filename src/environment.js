@@ -884,12 +884,16 @@ class CityEnvironment {
           const wf = style.winW || 0.52, hf = style.winH || 0.58;
           const wx = c2 * cw + cw * (1 - wf) / 2, wy = r2 * ch + ch * (1 - hf) / 2;
           const ww = cw * wf, wh = ch * hf;
+          // v3.72 inset frame: dark recess + sill so windows read with depth
+          x.fillStyle = 'rgba(0,0,0,0.62)'; x.fillRect(wx-2.5, wy-2.5, ww+5, wh+5);
+          x.fillStyle = 'rgba(255,255,255,0.13)'; x.fillRect(wx-3, wy+wh+2, ww+6, 3);
+          x.fillStyle = 'rgba(0,0,0,0.45)'; x.fillRect(wx-3, wy-4, ww+6, 2.5);
           const roll = rnd();
           if (roll < fireChance) { // burning room: dark interior, real flame shapes
             fireWindows.push({ u:(wx+ww/2)/W, vTop:wy/H, wFrac:ww/W, hFrac:wh/H });
             x.fillStyle = '#1a0803'; x.fillRect(wx, wy, ww, wh);
             const g = x.createRadialGradient(wx+ww/2, wy+wh, 2, wx+ww/2, wy+wh, ww*1.15);
-            g.addColorStop(0, 'rgba(255,170,60,0.95)');
+            g.addColorStop(0, 'rgba(255,118,28,0.95)');
             g.addColorStop(0.45, 'rgba(230,80,10,0.75)');
             g.addColorStop(1, 'rgba(90,15,0,0.10)');
             x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
@@ -899,7 +903,7 @@ class CityEnvironment {
               const fx3 = wx + ww*(0.14+0.72*(fi/5)) + rr(-2,2);
               const fh = wh*rr(0.45,0.95), fw2 = ww*rr(0.13,0.22);
               const fg2 = x.createLinearGradient(0, wy+wh, 0, wy+wh-fh);
-              fg2.addColorStop(0,'rgba(255,205,110,0.98)');
+              fg2.addColorStop(0,'rgba(255,140,38,0.98)');
               fg2.addColorStop(0.5,'rgba(255,115,20,0.92)');
               fg2.addColorStop(1,'rgba(200,40,0,0.25)');
               x.fillStyle = fg2; ex.fillStyle = fg2;
@@ -913,7 +917,7 @@ class CityEnvironment {
               }
             }
             // embers + broken mullion cross over the fire
-            x.fillStyle='rgba(255,220,150,0.9)';
+            x.fillStyle='rgba(255,155,65,0.9)';
             for (let ei=0;ei<7;ei++) x.fillRect(wx+rnd()*ww, wy+wh*rnd()*0.7, 1.6, 1.6);
             x.fillStyle='rgba(10,5,2,0.85)';
             x.fillRect(wx+ww/2-1, wy, 2, wh); x.fillRect(wx, wy+wh*0.45, ww, 2);
@@ -922,10 +926,10 @@ class CityEnvironment {
             x.beginPath(); x.moveTo(wx, wy); x.lineTo(wx + ww, wy);
             x.lineTo(wx + ww * 0.68, wy - ch * 0.42); x.lineTo(wx + ww * 0.32, wy - ch * 0.42);
             x.closePath(); x.fill();
-          } else if (roll < fireChance + 0.05) { // faint lit window
+          } else if (roll < fireChance + 0.03) { // cool-white lit window (yellow banned v3.72)
             litWindows.push({ u:(wx+ww/2)/W, vTop:wy/H, wFrac:ww/W, hFrac:wh/H });
-            x.fillStyle = '#6f6a58'; x.fillRect(wx, wy, ww, wh);
-            ex.fillStyle = '#3a2c14'; ex.fillRect(wx, wy, ww, wh);
+            x.fillStyle = '#93a9bc'; x.fillRect(wx, wy, ww, wh);
+            ex.fillStyle = '#1c2f42'; ex.fillRect(wx, wy, ww, wh);
           } else { // broken dark window
             x.fillStyle = rnd() < 0.5 ? '#1a2636' : '#2b3c52';
             x.fillRect(wx, wy, ww, wh);
@@ -957,7 +961,7 @@ class CityEnvironment {
       map.encoding = THREE.sRGBEncoding;
       const emissiveMap = new THREE.CanvasTexture(e);
       emissiveMap.encoding = THREE.sRGBEncoding;
-      return { map, emissiveMap, fireWindows, litWindows };
+      return { map, emissiveMap, fireWindows, litWindows, style };
     };
 
     // MeshBasicMaterial (like the approved concept): standard material +
@@ -969,21 +973,34 @@ class CityEnvironment {
     // v3.71: fewer burning windows in the texture (kuch khidkiyon me aag
     // nahi) so nearly every burning window can carry an animated flame or
     // flickering glow instead of static orange.
+    // v3.72: NO yellow/warm facades or lit windows (Zakariya mana kiya tha);
+    // mostly khidkiyon me aag — fireChance high so khaali windows kam bachen.
     const facadeVariants = [
-      ['#5b6a7d', 0.030, { cols:5, rows:11 }],
-      ['#6b5f52', 0.022, { cols:4, rows:9, winW:0.46, winH:0.66, boarded:true }],
-      ['#4e6a72', 0.035, { cols:6, rows:13, winW:0.58, winH:0.5, bands:'h' }],
-      ['#746a5e', 0.018, { cols:4, rows:8, winW:0.62, winH:0.62, bands:'v' }],
-      ['#48586c', 0.028, { cols:7, rows:14, winW:0.5, winH:0.48 }],
-      ['#7d7a72', 0.020, { cols:5, rows:10, winW:0.44, winH:0.72, boarded:true }],
-      ['#55636e', 0.032, { cols:6, rows:11, winW:0.66, winH:0.44, bands:'h' }],
-      ['#66586a', 0.015, { cols:4, rows:12, winW:0.48, winH:0.56, bands:'v' }]
+      ['#6d7f94', 0.60, { cols:5, rows:11 }],
+      ['#707a88', 0.54, { cols:4, rows:9, winW:0.46, winH:0.66, boarded:true }],
+      ['#5f7f88', 0.64, { cols:6, rows:13, winW:0.58, winH:0.5, bands:'h' }],
+      ['#718294', 0.52, { cols:4, rows:8, winW:0.62, winH:0.62, bands:'v' }],
+      ['#5a6d84', 0.62, { cols:7, rows:14, winW:0.5, winH:0.48 }],
+      ['#7d8a99', 0.56, { cols:5, rows:10, winW:0.44, winH:0.72, boarded:true }],
+      ['#687785', 0.66, { cols:6, rows:11, winW:0.66, winH:0.44, bands:'h' }],
+      ['#6e7082', 0.50, { cols:4, rows:12, winW:0.48, winH:0.56, bands:'v' }]
     ].map(([base, fire, style]) => makeFacade(base, fire, style));
     const facadeMats = facadeVariants.map(v =>
       new THREE.MeshBasicMaterial({ map: v.map, fog: false }));
     const farMats = facadeVariants.map(v =>
       new THREE.MeshBasicMaterial({ map: v.map, color: 0x8d9cae, fog: false }));
     const roofMat = new THREE.MeshBasicMaterial({ color: 0x2a3648, fog: false });
+    // v3.72 depth: side walls darker tinted facade, front full brightness
+    const facadeSideMats = facadeVariants.map(v =>
+      new THREE.MeshBasicMaterial({ map: v.map, color: 0x8296ad, fog: false }));
+    const farSideMats = facadeVariants.map(v =>
+      new THREE.MeshBasicMaterial({ map: v.map, color: 0x5a6e84, fog: false }));
+    const ledgeMat = new THREE.MeshBasicMaterial({ color: 0x4a5a6e, fog: false });
+    ledgeMat.color.convertSRGBToLinear();
+    facadeSideMats.concat(farSideMats).forEach(m => m.color.convertSRGBToLinear());
+    const sideMatOf = new Map();
+    facadeMats.forEach((m, i) => sideMatOf.set(m, facadeSideMats[i]));
+    farMats.forEach((m, i) => sideMatOf.set(m, farSideMats[i]));
     const poleDarkMat = new THREE.MeshBasicMaterial({ color: 0x1a222e, fog: false });
     // v3.71: basic-material colours are treated as linear and brightened
     // on output — roof slabs/poles rendered light grey (the grey border
@@ -996,6 +1013,40 @@ class CityEnvironment {
     const pushBox = (mat, w, h, d, px, py, pz, rotY = 0, tiltZ = 0) => {
       if (!buckets.has(mat)) buckets.set(mat, []);
       const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      // v3.72: facade boxes split by face — front bright, sides darker,
+      // top roof colour — so buildings have depth, chapti nahi lagti.
+      if (sideMatOf.has(mat)) {
+        const m4 = new THREE.Matrix4()
+          .makeRotationFromEuler(new THREE.Euler(0, rotY, tiltZ))
+          .setPosition(px, py, pz);
+        const nor0 = g.attributes.normal;
+        const groups = new Map();
+        for (let f = 0; f < nor0.count; f += 3) {
+          const ny = nor0.getY(f), nz = nor0.getZ(f);
+          const fm = ny > 0.9 ? roofMat : (nz > 0.9 ? mat : sideMatOf.get(mat));
+          if (!groups.has(fm)) groups.set(fm, []);
+          groups.get(fm).push(f);
+        }
+        groups.forEach((faces, fm) => {
+          const n = faces.length * 3;
+          const sub = new THREE.BufferGeometry();
+          for (const name of ['position', 'normal', 'uv']) {
+            const src = g.attributes[name], item = src.itemSize;
+            const arr = new Float32Array(n * item);
+            faces.forEach((f, fi) => {
+              for (let k = 0; k < 3; k++)
+                for (let j = 0; j < item; j++)
+                  arr[(fi * 3 + k) * item + j] = src.array[(f + k) * item + j];
+            });
+            sub.setAttribute(name, new THREE.BufferAttribute(arr, item));
+          }
+          sub.applyMatrix4(m4);
+          if (!buckets.has(fm)) buckets.set(fm, []);
+          buckets.get(fm).push(sub);
+        });
+        g.dispose();
+        return;
+      }
       // v3.71: roof face must not show the facade texture — that read as a
       // grey/sky border along the top edge of some buildings. Sample the
       // burnt-dark top strip of the facade canvas for upward faces.
@@ -1029,9 +1080,49 @@ class CityEnvironment {
       const mat = far ? farMats[vi] : facadeMats[vi];
       pushBox(mat, w, h, d, px, h / 2 - 0.5, pz, rotY, tilt);
       const cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+      // v3.72 cornices/ledges: top + floor bands protrude past the facade
+      pushBox(ledgeMat, w + 0.8, 0.5, d + 0.8, px, h - 0.75, pz, rotY, tilt);
+      if (h > 13) for (const fy of [0.36, 0.66])
+        pushBox(ledgeMat, w + 0.45, 0.3, d + 0.45, px, h * fy, pz, rotY, tilt);
       const local = (lx, ly, lz) => ({
         x: px + lx * cosR + lz * sinR, y: ly, z: pz - lx * sinR + lz * cosR });
       if (!far) {
+        // v3.72 side annex: attached lower block breaks the flat slab read
+        if (rnd() < 0.45) {
+          const aw = rr(3.5, 6.5), ah = h * rr(0.4, 0.72), ad = d * rr(0.6, 0.9);
+          const sideSign = rnd() < 0.5 ? -1 : 1;
+          const ac = local(sideSign * (w / 2 + aw / 2 - 0.6), 0, rr(-d / 6, d / 6));
+          pushBox(mat, aw, ah, ad, ac.x, ah / 2 - 0.5, ac.z, rotY);
+          pushBox(ledgeMat, aw + 0.5, 0.35, ad + 0.5, ac.x, ah - 0.7, ac.z, rotY);
+        }
+        // v3.72 balconies on some buildings: slab + railing bars, aligned
+        // to actual window columns/rows of this facade variant.
+        if (rnd() < 0.8) {
+          const cols2 = variant.style.cols || 5, rows2 = variant.style.rows || 11;
+          const hf2 = variant.style.winH || 0.58;
+          const nBal = 3 + Math.floor(rnd() * 5);
+          for (let bi = 0; bi < nBal; bi++) {
+            const bc = Math.floor(rnd() * cols2);
+            const br = 1 + Math.floor(rnd() * (rows2 - 2));
+            const lx = ((bc + 0.5) / cols2 - 0.5) * w;
+            const yB = h - 0.5 - ((br + (1 + hf2) / 2) / rows2) * h;
+            if (yB < 3) continue;
+            const bw2 = (w / cols2) * 0.98;
+            const slab = local(lx, 0, d / 2 + 0.55);
+            pushBox(ledgeMat, bw2, 0.2, 1.15, slab.x, yB - 0.12, slab.z, rotY);
+            const rail = local(lx, 0, d / 2 + 1.08);
+            pushBox(poleDarkMat, bw2, 0.1, 0.09, rail.x, yB + 0.78, rail.z, rotY);
+            for (let vb = 0; vb < 6; vb++) {
+              const vx = lx - bw2 / 2 + bw2 * (vb / 5);
+              const vc = local(vx, 0, d / 2 + 1.08);
+              pushBox(poleDarkMat, 0.07, 0.78, 0.07, vc.x, yB + 0.38, vc.z, rotY);
+            }
+            for (const sgn of [-1, 1]) {
+              const sc = local(lx + sgn * bw2 / 2, 0, d / 2 + 0.55);
+              pushBox(poleDarkMat, 0.08, 0.1, 1.1, sc.x, yB + 0.78, sc.z, rotY);
+            }
+          }
+        }
         // Roof variety: setback floor / water tank / antenna / broken slab / parapet
         const roofKind = rnd();
         if (roofKind < 0.3) { // setback top floor
@@ -1062,16 +1153,18 @@ class CityEnvironment {
             return yB > 2.5 && yB < h - 2;
           });
           const pool = (usable.length ? usable : variant.fireWindows)
-            .slice().sort(() => rnd() - 0.5).slice(0, 4);
+            .slice().sort(() => rnd() - 0.5).slice(0, 10);
           for (const fw of pool) {
             const lx = (fw.u - 0.5) * w;
             const yBottom = h - 0.5 - (fw.vTop + fw.hFrac) * h;
             const winW = fw.wFrac * w, winH = fw.hFrac * h;
             const c = local(lx, yBottom, d / 2);
             const kr = rnd();
-            const kind = kr < 0.12 ? 'glow' : (kr < 0.60 ? 'small' : 'big');
+            const kind = kr < 0.05 ? 'glow' : (kr < 0.52 ? 'small' : 'big');
+            // v3.72 laptein bahar nikalne ki length vary: thodi / zyada / bahut zyada
+            const reach = [0.65, 1.0, 1.45, 2.0][Math.min(3, Math.floor(rnd() * rnd() * 4.6))];
             fireSpots.push({
-              x: c.x, y: yBottom, z: c.z, winW, winH, rotY, kind,
+              x: c.x, y: yBottom, z: c.z, winW, winH, rotY, kind, reach,
               nx: sinR, nz: cosR, tx: cosR, tz: -sinR,
               smoke: kind === 'big' && rnd() < 0.30 // dhuaan sirf kisi-kisi me
             });
@@ -1085,17 +1178,20 @@ class CityEnvironment {
           const c = local(lx, yC, d / 2 + 0.25);
           blinkSpots.push({ x: c.x, y: yC, z: c.z, w: lw.wFrac * w, h: lw.hFrac * h });
         }
-      } else if (variant.fireWindows.length && rnd() < 0.85) {
+      } else if (variant.fireWindows.length) {
         // Far ring: flickering glow on a burning window so distant orange
         // windows also move instead of sitting static.
-        const fw = variant.fireWindows[Math.floor(rnd() * variant.fireWindows.length)];
-        const lx = (fw.u - 0.5) * w;
-        const yBottom = h - 0.5 - (fw.vTop + fw.hFrac) * h;
-        const c = local(lx, yBottom, d / 2);
-        fireSpots.push({
-          x: c.x, y: yBottom, z: c.z, winW: fw.wFrac * w, winH: fw.hFrac * h,
-          rotY, kind: 'glow', nx: sinR, nz: cosR, tx: cosR, tz: -sinR, smoke: false
-        });
+        const farPool = variant.fireWindows.slice().sort(() => rnd() - 0.5).slice(0, 4);
+        for (const fw of farPool) {
+          const lx = (fw.u - 0.5) * w;
+          const yBottom = h - 0.5 - (fw.vTop + fw.hFrac) * h;
+          const c = local(lx, yBottom, d / 2);
+          fireSpots.push({
+            x: c.x, y: yBottom, z: c.z, winW: fw.wFrac * w, winH: fw.hFrac * h,
+            rotY, kind: rnd() < 0.5 ? 'small' : 'glow', reach: rr(0.8, 1.6),
+            nx: sinR, nz: cosR, tx: cosR, tz: -sinR, smoke: false
+          });
+        }
       }
     };
 
@@ -1224,8 +1320,8 @@ class CityEnvironment {
     fx2.bezierCurveTo(14, 80, 18, 40, 32, 2);
     fx2.fill();
     const cg = fx2.createLinearGradient(0, 128, 0, 30);
-    cg.addColorStop(0, 'rgba(255,225,150,0.95)');
-    cg.addColorStop(1, 'rgba(255,160,40,0.15)');
+    cg.addColorStop(0, 'rgba(255,165,60,0.95)');
+    cg.addColorStop(1, 'rgba(255,110,25,0.15)');
     fx2.fillStyle = cg;
     fx2.beginPath();
     fx2.moveTo(32, 34);
@@ -1257,7 +1353,10 @@ class CityEnvironment {
     // No floating sprites in front of the building.
     const tongueGeo = new THREE.PlaneGeometry(1, 1);
     tongueGeo.translate(0, 0.5, 0); // origin = flame base
+    const tongueDefs = [];
     fireSpots.forEach((f, i) => {
+      const showGlow = f.kind === 'glow' || (f.kind === 'big' && i % 2 === 0);
+      if (showGlow) {
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({
         map: glowTex, transparent: true, depthWrite: false,
         blending: THREE.AdditiveBlending, opacity: 0.6, fog: false
@@ -1267,37 +1366,28 @@ class CityEnvironment {
       glow.scale.set(gs, gs * 0.85, 1);
       this.scene.add(glow);
       this._cityFires.push({ sprite: glow, base: gs, phase: i * 1.7, kind: f.kind });
+      }
       // Tongues by kind: glow = none (flicker only), small = chhoti laptein,
       // big = badi laptein + 1 licking outward.
+      const R = f.reach || 1;
       const tongues = f.kind === 'glow' ? [] : f.kind === 'small' ? [
-        { off: -0.18, wF: 0.62, hF: 1.5, out: 0.10, lean: 0 },
-        { off: 0.16,  wF: 0.55, hF: 1.15, out: 0.12, lean: -0.25, lift: 0.30 }
+        { off: -0.16, wF: 0.60, hF: 1.35 * R, out: 0.08 + R * 0.10, lean: -0.10 * R },
+        { off: 0.17,  wF: 0.52, hF: 1.05 * R, out: 0.10 + R * 0.16, lean: -0.30 * R, lift: 0.28 }
       ] : [
-        { off: -0.30, wF: 0.85, hF: 2.3, out: 0.10, lean: 0 },
-        { off: 0,     wF: 1.05, hF: 3.2, out: 0.14, lean: 0 },
-        { off: 0.30,  wF: 0.85, hF: 2.1, out: 0.10, lean: 0 },
-        { off: 0.05,  wF: 0.8,  hF: 2.2, out: 0.24, lean: -0.5, lift: 0.42 }
+        { off: -0.28, wF: 0.82, hF: 2.0 * R, out: 0.08 + R * 0.10, lean: -0.06 * R },
+        { off: 0,     wF: 1.0,  hF: 2.7 * R, out: 0.12 + R * 0.14, lean: -0.12 * R },
+        { off: 0.05,  wF: 0.78, hF: 1.9 * R, out: 0.16 + R * 0.30, lean: -0.42 * R, lift: 0.40 }
       ];
       tongues.forEach((tg, k) => {
-        const m = new THREE.Mesh(tongueGeo, new THREE.MeshBasicMaterial({
-          map: flameTex, transparent: true, depthWrite: false,
-          blending: THREE.AdditiveBlending, opacity: 0.92, fog: false,
-          side: THREE.DoubleSide
-        }));
         const off = tg.off * f.winW;
-        m.position.set(
-          f.x + f.tx * off + f.nx * tg.out,
-          f.y + (tg.lift ? f.winH * tg.lift : 0.02),
-          f.z + f.tz * off + f.nz * tg.out);
-        m.rotation.order = 'YXZ';
-        m.rotation.y = f.rotY;
-        m.rotation.x = tg.lean;
-        const bw = f.winW * tg.wF, bh = f.winH * tg.hF;
-        m.scale.set(bw, bh, 1);
-        m.renderOrder = 5;
-        this.scene.add(m);
-        this._cityFlames.push({ mesh: m, bw, bh, phase: i * 2.3 + k * 1.9,
-          speed: rr(7, 11), lean: tg.lean });
+        tongueDefs.push({
+          x: f.x + f.tx * off + f.nx * tg.out,
+          y: f.y + (tg.lift ? f.winH * tg.lift : 0.02),
+          z: f.z + f.tz * off + f.nz * tg.out,
+          rotY: f.rotY, lean: tg.lean,
+          bw: f.winW * tg.wF * 1.18, bh: f.winH * tg.hF * 1.28,
+          phase: i * 2.3 + k * 1.9, speed: rr(7, 11)
+        });
       });
       // Smoke only on some fires, rising from the window top
       if (f.smoke) {
@@ -1313,10 +1403,24 @@ class CityEnvironment {
         }
       }
     });
-    // Blinking room lights (pale warm rectangles on facades)
+    // v3.72 flames as ONE InstancedMesh — kai khidkiyon par laptein bina
+    // hundreds of draw calls ke.
+    if (tongueDefs.length) {
+      const inst = new THREE.InstancedMesh(tongueGeo, new THREE.MeshBasicMaterial({
+        map: flameTex, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, opacity: 0.92, fog: false,
+        side: THREE.DoubleSide
+      }), tongueDefs.length);
+      inst.renderOrder = 5;
+      inst.frustumCulled = false;
+      this.scene.add(inst);
+      this._cityFlameInst = inst;
+      this._cityFlames = tongueDefs;
+    }
+    // Blinking room lights (cool-white rectangles on facades, yellow banned)
     blinkSpots.slice(0, 36).forEach((b, i) => {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: lampTex, color: 0xd8c9a8, transparent: true, depthWrite: false,
+        map: lampTex, color: 0xcfe2f5, transparent: true, depthWrite: false,
         blending: THREE.AdditiveBlending, opacity: 0.8, fog: false
       }));
       sp.position.set(b.x, b.y, b.z);
@@ -1350,15 +1454,22 @@ class CityEnvironment {
         f.sprite.scale.set(s, s * 0.8, 1);
       }
     }
-    if (this._cityFlames) {
-      for (const f of this._cityFlames) {
+    if (this._cityFlameInst && this._cityFlames) {
+      if (!this._flameDummy) this._flameDummy = new THREE.Object3D();
+      const d = this._flameDummy;
+      this._cityFlames.forEach((f, idx) => {
         const n = Math.sin(time * f.speed + f.phase) * 0.6
                 + Math.sin(time * f.speed * 1.7 + f.phase * 2.1) * 0.4;
-        f.mesh.scale.y = f.bh * (1 + n * 0.20);
-        f.mesh.scale.x = f.bw * (1 - n * 0.10);
-        f.mesh.rotation.z = Math.sin(time * f.speed * 0.8 + f.phase) * 0.07;
-        f.mesh.material.opacity = 0.88 + n * 0.12;
-      }
+        d.position.set(f.x, f.y, f.z);
+        d.rotation.order = 'YXZ';
+        d.rotation.y = f.rotY;
+        d.rotation.x = f.lean;
+        d.rotation.z = Math.sin(time * f.speed * 0.8 + f.phase) * 0.07;
+        d.scale.set(f.bw * (1 - n * 0.10), f.bh * (1 + n * 0.20), 1);
+        d.updateMatrix();
+        this._cityFlameInst.setMatrixAt(idx, d.matrix);
+      });
+      this._cityFlameInst.instanceMatrix.needsUpdate = true;
     }
     if (this._cityBlink) {
       for (const b of this._cityBlink) {
