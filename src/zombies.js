@@ -1977,12 +1977,14 @@ class ZombieManager {
       .sort((a, b) => b.d - a.d).slice(0, 1);
     const pick = cands[Math.floor(Math.random() * cands.length)];
     const g = pick.g;
-    const lat = (Math.random() - 0.5) * 3.2; // gali me lateral offset
+    // v3.76 patla gap: zombie gufa ke beech se seedha nikalta hai,
+    // lateral offset chhota taaki toote kinaron se takraye nahi
+    const lat = (Math.random() - 0.5) * 0.7;
     const perpX = g.iz, perpZ = g.ix;
-    const x = g.x - g.ix * 4.4 + perpX * lat;
-    const z = g.z - g.iz * 4.4 + perpZ * lat;
+    const x = g.x - g.ix * 4.6 + perpX * lat;
+    const z = g.z - g.iz * 4.6 + perpZ * lat;
     const zombie = new Zombie(this, typeKey, x, z, this.wave);
-    zombie.entryTarget = { x: g.x + g.ix * 4.6, z: g.z + g.iz * 4.6 };
+    zombie.entryTarget = { x: g.x + g.ix * 4.6 + perpX * lat * 0.5, z: g.z + g.iz * 4.6 + perpZ * lat * 0.5 };
     zombie.scene.rotation.y = Math.atan2(g.ix, g.iz);
     this.zombies.push(zombie);
     if (this.environment.warnGate) this.environment.warnGate(pick.i);

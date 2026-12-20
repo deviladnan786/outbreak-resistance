@@ -445,10 +445,15 @@ class CityEnvironment {
 
   initDecorations() {
     // v3.74 — TOOTE HUE GATES + ANDAR APOCALYPSE DRESSING.
-    // Boundary wall me har taraf ek toota hua gate (6m chauda): zombie
-    // bahar andheri gali se CHAL KE andar aata hai, pop-in nahi. Player
-    // gate se bahar nahi ja sakta — gap par invisible player-only wall.
+    // Boundary wall me har taraf ek toota hua gate: zombie bahar andheri
+    // gali se CHAL KE andar aata hai, pop-in nahi. Player gate se bahar
+    // nahi ja sakta — gap par invisible player-only wall.
     // Sab procedural, koi nayi download nahi.
+    // v3.76 — Zakariya: gap bahut bade the, darwaza lagte the. Ab gap
+    // chhota patla (2.1m) hai, zombie tooti deewaar se nikalta lagta hai;
+    // peeche andheri gufa hai (koi roshni nahi), aur gap ke saamne malba
+    // + tedhi tooti salaiyaan hain taaki player ko lage rasta band hai.
+    // Boss ka bada gap abhi NAHI — wo entry scene me deewaar todega.
     // v3.75 boundary wall — Zakariya: har inch line-line texture weird thi
     // (panel seams + horizontal line + red band). Ab natural concrete:
     // bade naram daag, bareek grain, paani ke nishan, kuch daraarein,
@@ -548,11 +553,14 @@ class CityEnvironment {
     const wallMat = wallMats[0];
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x11161e, roughness: 0.95 });
     const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x1d242e, roughness: 0.97 });
-    const plainConcreteMat = new THREE.MeshStandardMaterial({ color: 0x39434f, roughness: 0.96 });
+    const plainConcreteMat = new THREE.MeshStandardMaterial({ color: 0x2e3742, roughness: 0.96 });
     const wallThickness = 1.5;
     const wallHeight = 5.0;
     const boundary = 32;
-    const gapHalf = 3.0;
+    const gapHalf = 1.05; // v3.76 patla gap (2.1m) — zombie nikalta lage
+    // gufa ka kaala rang: MeshBasic (unlit) taaki andar roshni bilkul na dikhe
+    const caveMat = new THREE.MeshBasicMaterial({ color: 0x020304 });
+    const caveMat2 = new THREE.MeshBasicMaterial({ color: 0x05070a });
     this.gates = [];
     // gate: gap centre (gx,gz), inward direction (ix,iz)
     const gateDefs = [
@@ -581,50 +589,84 @@ class CityEnvironment {
           ? { x: mid, z: fixed, width: len, depth: wallThickness, height: wallHeight, isVaultable: false }
           : { x: fixed, z: mid, width: wallThickness, depth: len, height: wallHeight, isVaultable: false });
       }
-      // jagged broken teeth at breach edges (descending heights)
+      // jagged broken teeth at breach edges — kinare andar ki taraf
+      // ghuse hue taaki gap patla aur toota lage, darwaza nahi
       for (const side of [-1, 1]) {
-        const heights = [3.7, 2.5, 1.3];
+        const heights = [4.5, 3.6, 2.6];
         heights.forEach((h, i) => {
-          const along = c + side * (gapHalf - 0.28 - i * 0.5);
-          if (horiz) addBox(plainConcreteMat, 0.55, h, wallThickness, along, h / 2, fixed);
-          else addBox(plainConcreteMat, wallThickness, h, 0.55, fixed, h / 2, along);
+          const along = c + side * (gapHalf + 0.08 - i * 0.27);
+          const toothMat = plainConcreteMat;
+          if (horiz) addBox(toothMat, 0.36, h, wallThickness, along, h / 2, fixed);
+          else addBox(toothMat, wallThickness, h, 0.36, fixed, h / 2, along);
         });
         // rubble pile at breach foot (sides only, path centre clear)
         for (let i = 0; i < 7; i++) {
-          const along = c + side * (gapHalf - 0.4 - Math.random() * 0.9);
-          const out = (Math.random() - 0.5) * 2.4;
-          const sz = 0.35 + Math.random() * 0.7;
+          const along = c + side * (gapHalf - 0.15 - Math.random() * 0.7);
+          const out = (Math.random() - 0.5) * 2.2;
+          const sz = 0.3 + Math.random() * 0.6;
           const rx = horiz ? along : fixed + out, rz = horiz ? fixed + out : along;
           addBox(rubbleMat, sz, sz * 0.55, sz * 0.8, rx, sz * 0.24, rz, Math.random() * 3, (Math.random() - 0.5) * 0.5);
         }
-        // exposed rebar rods leaning out of the breach
+        // exposed rebar rods leaning out of the breach edges
         for (let i = 0; i < 3; i++) {
-          const along = c + side * (gapHalf - 0.3);
-          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 5),
+          const along = c + side * (gapHalf - 0.1);
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.5, 5),
             new THREE.MeshStandardMaterial({ color: 0x4a3428, roughness: 0.7, metalness: 0.6 }));
-          rod.position.set(horiz ? along : fixed, 2.6 - i * 0.7, horiz ? fixed : along);
-          rod.rotation.z = side * (horiz ? 0.9 : 0.2); rod.rotation.x = horiz ? 0.2 : side * 0.9;
+          rod.position.set(horiz ? along : fixed, 3.1 - i * 0.8, horiz ? fixed : along);
+          rod.rotation.z = side * (horiz ? 0.95 : 0.2); rod.rotation.x = horiz ? 0.2 : side * 0.95;
           this.scene.add(rod);
         }
       }
-      // dark alley outside the breach: side walls + end backdrop, so the
-      // zombie walks out of darkness, not out of thin air.
-      for (const side of [-1, 1]) {
-        const along = c + side * (gapHalf + 0.7);
-        const ax = horiz ? along : fixed - g.ix * 3.6;
-        const az = horiz ? fixed - g.iz * 3.6 : along;
-        if (horiz) addBox(darkMat, 1.2, 6, 7.4, ax, 3, az);
-        else addBox(darkMat, 7.4, 6, 1.2, ax, 3, az);
+      // v3.76 gap ke saamne malba + tedhi salaiyaan: player ko dekh ke
+      // lage rasta band hai, bahar nahi nikal sakta. Beech me neeche
+      // wala hissa rakha hai jahan se zombie nikalta dikhe.
+      for (let i = 0; i < 11; i++) {
+        const t = (i / 10 - 0.5) * 2; // -1..1 across gap
+        const along = c + t * (gapHalf - 0.12);
+        const pileH = 0.2 + Math.abs(t) * 0.55 + Math.random() * 0.18;
+        const sz = 0.34 + Math.random() * 0.4;
+        const inOff = 0.55 + Math.random() * 0.5; // andar ki taraf
+        const rx = horiz ? along : fixed + g.ix * inOff;
+        const rz = horiz ? fixed + g.iz * inOff : along;
+        addBox(rubbleMat, horiz ? sz : sz * 0.8, pileH, horiz ? sz * 0.8 : sz,
+          rx, pileH / 2, rz, Math.random() * 3, (Math.random() - 0.5) * 0.45);
       }
-      const bx = g.gx - g.ix * 7.6, bz = g.gz - g.iz * 7.6;
-      if (horiz) addBox(plainConcreteMat, 9.5, 6.5, 1, bx, 3.25, bz);
-      else addBox(plainConcreteMat, 1, 6.5, 9.5, bx, 3.25, bz);
-      // alley floor strip
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(horiz ? 8.4 : 8.6, horiz ? 8.6 : 8.4),
-        new THREE.MeshStandardMaterial({ color: 0x0d1117, roughness: 1 }));
+      // tedhi tooti salaiyaan gap ke aar-paar (X shape) — rasta band lage
+      const rodMat = new THREE.MeshStandardMaterial({ color: 0x3d2c22, roughness: 0.65, metalness: 0.6 });
+      const crossRods = [
+        { y: 1.55, tilt: 0.62, len: 2.5 }, { y: 1.75, tilt: -0.58, len: 2.4 },
+        { y: 2.45, tilt: 0.5, len: 2.3 }, { y: 0.95, tilt: -0.42, len: 2.2 }
+      ];
+      for (const cr of crossRods) {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, cr.len, 5), rodMat);
+        rod.position.set(g.gx + g.ix * 0.25, cr.y, g.gz + g.iz * 0.25);
+        if (horiz) rod.rotation.z = Math.PI / 2 + cr.tilt;
+        else rod.rotation.x = Math.PI / 2 + cr.tilt;
+        this.scene.add(rod);
+      }
+      // v3.76 andheri gufa: patli gali, upar chhat, sab kaala unlit —
+      // andar koi roshni nahi dikhti, zombie andhere se nikalta hai.
+      for (const side of [-1, 1]) {
+        const along = c + side * (gapHalf + 0.55);
+        const ax = horiz ? along : fixed - g.ix * 3.7;
+        const az = horiz ? fixed - g.iz * 3.7 : along;
+        const wall = horiz ? addBox(caveMat2, 1.1, 6.4, 7.6, ax, 3.2, az)
+          : addBox(caveMat2, 7.6, 6.4, 1.1, ax, 3.2, az);
+        wall.castShadow = false; wall.receiveShadow = false;
+      }
+      // gufa ki chhat (aasmaan/roshni andar na dikhe)
+      const roof = horiz
+        ? addBox(caveMat, gapHalf * 2 + 2.2, 0.5, 7.6, g.gx, 4.35, g.gz - g.iz * 3.7)
+        : addBox(caveMat, 7.6, 0.5, gapHalf * 2 + 2.2, g.gx - g.ix * 3.7, 4.35, g.gz);
+      roof.castShadow = false; roof.receiveShadow = false;
+      const bx = g.gx - g.ix * 5.6, bz = g.gz - g.iz * 5.6;
+      const back = horiz ? addBox(caveMat, 6.5, 6.5, 1, bx, 3.25, bz)
+        : addBox(caveMat, 1, 6.5, 6.5, bx, 3.25, bz);
+      back.castShadow = false; back.receiveShadow = false;
+      // gufa ka farsh — kaala
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(horiz ? 4.6 : 7.8, horiz ? 7.8 : 4.6), caveMat);
       floor.rotation.x = -Math.PI / 2;
-      floor.position.set(g.gx - g.ix * 3.8, 0.02, g.gz - g.iz * 3.8);
-      floor.receiveShadow = true;
+      floor.position.set(g.gx - g.ix * 3.7, 0.02, g.gz - g.iz * 3.7);
       this.scene.add(floor);
       // invisible wall: player gate se bahar nahi (zombie ke liye khula)
       this.obstacles.push(horiz
@@ -633,7 +675,7 @@ class CityEnvironment {
       // warning beacon above breach (blink jab zombie is gate se aa raha ho)
       const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
       const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), beaconMat);
-      beacon.position.set(g.gx + g.iz * 2.72 + g.ix * 0.85, 3.95, g.gz + g.ix * 2.72 + g.iz * 0.85);
+      beacon.position.set(g.gx + g.iz * 1.62 + g.ix * 0.85, 3.7, g.gz + g.ix * 1.62 + g.iz * 0.85);
       this.scene.add(beacon);
       this.gates.push({ x: g.gx, z: g.gz, ix: g.ix, iz: g.iz, warnT: 0, beaconMat, phase: Math.random() * 10 });
     }
