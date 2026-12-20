@@ -698,6 +698,13 @@ class OutbreakGame {
     zm.level = 1;
     zm.wave = 0;
     zm._parasiteIntroduced = false; // v3.79 restart par parasite banner phir ek baar
+    zm._bossIntroduced = false; // v3.81 restart par boss cutscene phir ek baar
+    this._bossCutscene = null;
+    document.body.classList.remove('cutscene');
+    const _skipBtn = document.getElementById('cutscene-skip');
+    if (_skipBtn) _skipBtn.classList.add('hidden');
+    this.hideThreatBanner();
+    if (this.environment && this.environment.resetBossBreach) this.environment.resetBossBreach();
     zm.gameOver = false;
     zm.breakActive = false;
     zm.updateWaveHUD();
@@ -1472,18 +1479,197 @@ class OutbreakGame {
 
   // v3.79 STEP 2 — special zombie pehli baar aaye to lower-third naam
   // banner. Koi pause/cutscene/camera-move nahi: player khelta rehta hai.
-  showThreatBanner(name, sub) {
+  showThreatBanner(name, sub, opts) {
     const banner = document.getElementById('threat-banner');
     if (!banner) return;
     const nameEl = document.getElementById('threat-banner-name');
     const subEl = document.getElementById('threat-banner-sub');
+    const kickEl = document.getElementById('threat-banner-kicker-text');
     if (nameEl) nameEl.textContent = name || 'SPRINTER';
     if (subEl) subEl.textContent = sub || 'EXTREME SPEED — KEEP YOUR DISTANCE';
+    if (kickEl) kickEl.textContent = (opts && opts.kicker) || 'NEW THREAT DETECTED';
+    banner.classList.toggle('boss', !!(opts && opts.boss)); // v3.81 boss naam bada
     banner.classList.remove('show');
     void banner.offsetWidth; // animation restart
     banner.classList.add('show');
     clearTimeout(this._threatBannerTimer);
-    this._threatBannerTimer = setTimeout(() => banner.classList.remove('show'), 5000) // v3.80: 5s padhne layak;
+    this._threatBannerTimer = setTimeout(() => banner.classList.remove('show'),
+      (opts && opts.dur) || 5000); // v3.80: 5s padhne layak
+  }
+
+  hideThreatBanner() {
+    const banner = document.getElementById('threat-banner');
+    if (banner) banner.classList.remove('show');
+    clearTimeout(this._threatBannerTimer);
+  }
+
+  // ================================================================
+  // v3.81 STEP 3 — BOSS ENTRY CUTSCENE (boss pehli baar, wave 3).
+  // 4.6s in-engine: camera gate par, boss andheri gufa se daud ke
+  // deewaar todta hai (malba/dhool, bada gap), naam bade aksharon me,
+  // roar, phir camera player par wapas aur khel shuru. Skip button
+  // hamesha. Cutscene me player + baaki zombie + timer ruke rehte
+  // hain — player bilkul safe, koi nuksaan nahi ho sakta. Boss music
+  // entry ke pehle pal se.
+  // ================================================================
+  startBossCutscene(boss, gate, gateIdx) {
+    if (this._bossCutscene || !boss || !gate) return;
+    const perpX = gate.iz, perpZ = gate.ix;
+    // camera gate ke andar, side se — boss aur tootta gap dono dikhen
+    const camPos = new THREE.Vector3(
+      gate.x + gate.ix * 10.5 + perpX * 5.2, 3.1,
+      gate.z + gate.iz * 10.5 + perpZ * 5.2);
+    camPos.x = Math.max(-29, Math.min(29, camPos.x));
+    camPos.z = Math.max(-29, Math.min(29, camPos.z));
+    boss.scene.position.set(gate.x - gate.ix * 3.6, 0, gate.z - gate.iz * 3.6);
+    boss.scene.rotation.set(0, Math.atan2(gate.ix, gate.iz), 0);
+    boss.state = 'cutscene';
+    if (boss._hpSprite) boss._hpSprite.visible = false; // cutscene me health bar nahi
+    boss.entryTarget = { x: gate.x + gate.ix * 4.6, z: gate.z + gate.iz * 4.6 };
+    boss._spotRoared = true; // cutscene me roar ho gaya, dobara nahi
+    this._bossCutscene = {
+      boss, gate, gateIdx, t: 0, breached: false, roared: false,
+      prevCamPos: this.camera.position.clone(),
+      prevCamQuat: this.camera.quaternion.clone(),
+      camPos,
+      lookAt: new THREE.Vector3(gate.x + gate.ix * 0.8, 1.7, gate.z + gate.iz * 0.8),
+      bossFrom: -3.6, bossTo: 2.7
+    };
+    document.body.classList.add('cutscene');
+    const skip = document.getElementById('cutscene-skip');
+    if (skip) {
+      skip.classList.remove('hidden');
+      if (!skip._bound) {
+        skip._bound = true;
+        skip.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          if (window.game) window.game.finishBossCutscene(true);
+        });
+      }
+    }
+    if (this.environment && this.environment.warnGate) this.environment.warnGate(gateIdx);
+    if (window.soundEngine && window.soundEngine.setMusicState) {
+      window.soundEngine.setMusicState('boss', true); // boss music entry se
+      if (this.zombieManager) this.zombieManager._musicMode = 'boss';
+    }
+    boss.playClip('walk', 0.15); // gufa me aata hua (andhere me halka dikhega)
+  }
+
+  _updateBossCutscene(dt) {
+    const cs = this._bossCutscene;
+    if (!cs) return;
+    cs.t += dt;
+    const t = cs.t;
+    const boss = cs.boss, gate = cs.gate;
+    const ease = (a, b, f) => a + (b - a) * (f * f * (3 - 2 * f));
+    // boss ki jagah gate ke hisaab se (andar ki doori)
+    const setBossDist = (d) => {
+      boss.scene.position.x = gate.x + gate.ix * d;
+      boss.scene.position.z = gate.z + gate.iz * d;
+    };
+    if (t < 0.8) {
+      // camera player se gate ki taraf
+      const f = Math.min(1, t / 0.8);
+      this.camera.position.lerpVectors(cs.prevCamPos, cs.camPos, f * f * (3 - 2 * f));
+      this.camera.lookAt(cs.lookAt);
+      setBossDist(ease(cs.bossFrom, -3.0, f));
+      if (boss.mixer) boss.mixer.update(dt);
+    } else if (t < 1.35) {
+      // boss gufa se daud ke deewaar ki taraf
+      if (!cs.charging) {
+        cs.charging = true;
+        boss.playClip('run', 0.08);
+        if (boss.actions['run']) boss.actions['run'].timeScale = 1.85;
+        if (window.soundEngine && window.soundEngine.playZombieAttack) {
+          window.soundEngine.playZombieAttack('skeleton');
+        }
+      }
+      const f = (t - 0.8) / 0.55;
+      setBossDist(ease(-3.0, -0.35, f * f));
+      this.camera.position.copy(cs.camPos);
+      this.camera.lookAt(cs.lookAt);
+      this.addTrauma(0.12 * dt * 8); // kadmon ki halki thartharahat
+      if (boss.mixer) boss.mixer.update(dt);
+    } else {
+      if (!cs.breached) {
+        // DEEWAAR TOOTI — malba, dhool, bada gap, naam banner
+        cs.breached = true;
+        if (this.environment && this.environment.breakGate) this.environment.breakGate(cs.gateIdx);
+        this.addTrauma(0.85);
+        if (window.soundEngine && window.soundEngine.playWallBreak) window.soundEngine.playWallBreak();
+        this.showThreatBanner('SKELETON', 'BOSS — IT BREAKS THROUGH WALLS',
+          { kicker: 'WARNING', boss: true, dur: 4200 });
+        boss.playClip('run', 0.05);
+      }
+      if (t < 2.1) {
+        // boss toote gap se andar aata hai, raftaar kam hoti hai
+        const f = (t - 1.35) / 0.75;
+        setBossDist(ease(-0.35, cs.bossTo, 1 - Math.pow(1 - f, 2)));
+        if (boss.mixer) boss.mixer.update(dt);
+      } else if (t < 3.9) {
+        // ruk ke roar — camera dheere paas jata hai
+        if (!cs.roared) {
+          cs.roared = true;
+          setBossDist(cs.bossTo);
+          boss.playOnce('roar', 0.12);
+          if (window.soundEngine && window.soundEngine.playZombieAttack) {
+            window.soundEngine.playZombieAttack('skeleton');
+          }
+          // player ki taraf munh
+          const p = this.player.position;
+          boss.scene.rotation.y = Math.atan2(p.x - boss.scene.position.x, p.z - boss.scene.position.z);
+        }
+        if (boss.mixer) boss.mixer.update(dt);
+      }
+      if (t < 3.9) {
+        const push = Math.min(1, Math.max(0, (t - 1.35) / 2.55));
+        this.camera.position.lerpVectors(cs.camPos,
+          new THREE.Vector3(
+            gate.x + gate.ix * 8.2 + gate.iz * 3.6, 2.6,
+            gate.z + gate.iz * 8.2 + gate.ix * 3.6),
+          push * 0.55);
+        this.camera.lookAt(boss.scene.position.x, 1.8, boss.scene.position.z);
+      } else if (t < 4.6) {
+        // camera player par wapas
+        const f = (t - 3.9) / 0.7;
+        const from = new THREE.Vector3(
+          gate.x + gate.ix * 8.2 + gate.iz * 3.6, 2.6,
+          gate.z + gate.iz * 8.2 + gate.ix * 3.6);
+        this.camera.position.lerpVectors(from, cs.prevCamPos, f * f * (3 - 2 * f));
+        this.camera.lookAt(boss.scene.position.x, 1.8, boss.scene.position.z);
+        if (boss.mixer) boss.mixer.update(dt);
+      } else {
+        this.finishBossCutscene(false);
+        return;
+      }
+    }
+    this.applyCameraShake(dt);
+  }
+
+  finishBossCutscene(skipped) {
+    const cs = this._bossCutscene;
+    if (!cs) return;
+    this._bossCutscene = null;
+    const boss = cs.boss, gate = cs.gate;
+    if (skipped) {
+      // turant aakhri haalat: gap toota, boss andar, camera player par
+      if (this.environment && this.environment.finishBossBreach) {
+        this.environment.finishBossBreach(cs.gateIdx);
+      }
+      boss.scene.position.x = gate.x + gate.ix * cs.bossTo;
+      boss.scene.position.z = gate.z + gate.iz * cs.bossTo;
+      this.camera.position.copy(cs.prevCamPos);
+      this.camera.quaternion.copy(cs.prevCamQuat);
+      this.hideThreatBanner();
+    }
+    if (boss.actions && boss.actions['run']) boss.actions['run'].timeScale = 2.2 / 3.10;
+    if (boss._hpSprite) boss._hpSprite.visible = true;
+    this.hideThreatBanner();
+    boss.state = 'chase';
+    boss.playClip(boss.chaseClip ? boss.chaseClip() : 'walk', 0.2);
+    document.body.classList.remove('cutscene');
+    const skip = document.getElementById('cutscene-skip');
+    if (skip) skip.classList.add('hidden');
   }
 
   notify(text) {
@@ -1695,12 +1881,18 @@ class OutbreakGame {
     const activeCameraMode = this.cameraModes[this.cameraModeIndex];
 
     if (!this.isPaused) {
-      this.player.update(delta, this.input, this.environment, activeCameraMode);
-      if (this.zombieManager) this.zombieManager.update(delta);
-      this.environment.update(delta, time);
-      this.updateCamera(rawDelta); // Keep camera smooth even during bullet time
-      this.applyCameraShake(rawDelta);
-      this.updateMissionTimer(rawDelta);
+      if (this._bossCutscene) {
+        // v3.81 boss cutscene: player/baaki zombie/timer ruke — player safe
+        this.environment.update(delta, time);
+        this._updateBossCutscene(rawDelta);
+      } else {
+        this.player.update(delta, this.input, this.environment, activeCameraMode);
+        if (this.zombieManager) this.zombieManager.update(delta);
+        this.environment.update(delta, time);
+        this.updateCamera(rawDelta); // Keep camera smooth even during bullet time
+        this.applyCameraShake(rawDelta);
+        this.updateMissionTimer(rawDelta);
+      }
     }
 
     this.updateFPS(delta);

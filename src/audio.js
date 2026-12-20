@@ -572,6 +572,43 @@ class SoundEngine {
     this.playSample('commonAttack', 1.0);
   }
 
+  // v3.81 STEP 3 boss entry: deewaar tootne ki awaaz — gehra dhadaka
+  // (sub thump) + concrete crash noise + girte malbe ki khadkhadahat.
+  playWallBreak() {
+    if (!this.ctx || !this.enabled) return;
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(92, t0);
+    osc.frequency.exponentialRampToValueAtTime(30, t0 + 0.55);
+    og.gain.setValueAtTime(0.85, t0);
+    og.gain.exponentialRampToValueAtTime(0.001, t0 + 0.7);
+    osc.connect(og); og.connect(this.masterGain);
+    osc.start(t0); osc.stop(t0 + 0.75);
+    const dur = 1.15;
+    const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const t = i / this.ctx.sampleRate;
+      // pehla crash tez, phir malba girne ki alag-alag khadkhad
+      let v = (Math.random() * 2 - 1) * Math.exp(-t * 5.5);
+      if (t > 0.18 && Math.random() < 0.012) v += (Math.random() * 2 - 1) * 0.8 * Math.exp(-(t - 0.18) * 2.2);
+      data[i] = v;
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(2600, t0);
+    filt.frequency.exponentialRampToValueAtTime(320, t0 + dur);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.75, t0);
+    ng.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    noise.connect(filt); filt.connect(ng); ng.connect(this.masterGain);
+    noise.start(t0);
+  }
+
   // Attack voice for THIS zombie; independent source, others keep going.
   playZombieAttack(typeKey) {
     this.playSample(this._nextVoice(typeKey, 'attack'), 0.85);

@@ -1501,6 +1501,7 @@ class ZombieManager {
     this.breakActive = true;
     this.kills = 0;
     this._parasiteIntroduced = false; // v3.79 pehli parasite entry banner sirf ek baar/match
+    this._bossIntroduced = false; // v3.81 boss pehli entry cutscene sirf ek baar/match
     this.totalXP = 0;
     this.level = 1;
     this.gameOver = false;
@@ -1983,7 +1984,14 @@ class ZombieManager {
     let cands = gates.map((g, i) => ({ g, i, d: Math.hypot(g.x - px, g.z - pz) })).filter(c => c.d > 13);
     if (!cands.length) cands = gates.map((g, i) => ({ g, i, d: Math.hypot(g.x - px, g.z - pz) }))
       .sort((a, b) => b.d - a.d).slice(0, 1);
-    const pick = cands[Math.floor(Math.random() * cands.length)];
+    let pick = cands[Math.floor(Math.random() * cands.length)];
+    // v3.81 STEP 3: boss pehli baar sabse door wale gate se aayega taaki
+    // cutscene me deewaar todta saaf dikhe aur player se doori rahe.
+    const isBossIntro = typeKey === 'skeleton' && !this._bossIntroduced;
+    if (isBossIntro) {
+      pick = gates.map((g, i) => ({ g, i, d: Math.hypot(g.x - px, g.z - pz) }))
+        .sort((a, b) => b.d - a.d)[0];
+    }
     const g = pick.g;
     // v3.76 patla gap: zombie gufa ke beech se seedha nikalta hai,
     // lateral offset chhota taaki toote kinaron se takraye nahi
@@ -2000,6 +2008,15 @@ class ZombieManager {
     // banner + khatarnak attack awaaz. Khel/camera nahi rukta. Ladki,
     // crawler aur aam zombies ka koi banner nahi. Restart par flag
     // game.restartMatch reset karta hai, isliye har match me ek baar.
+    // v3.81 STEP 3: boss pehli baar — 3-5s in-engine cutscene (camera
+    // boss par, deewaar tod ke bada gap, naam banner, skip button).
+    // Baad wale boss aam gate entry se aayenge, cutscene dobara nahi.
+    if (isBossIntro) {
+      this._bossIntroduced = true;
+      if (this.game && this.game.startBossCutscene) {
+        this.game.startBossCutscene(zombie, g, pick.i);
+      }
+    }
     if (typeKey === 'parasite' && !this._parasiteIntroduced) {
       this._parasiteIntroduced = true;
       if (this.game && this.game.showThreatBanner) {

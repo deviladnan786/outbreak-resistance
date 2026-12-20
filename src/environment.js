@@ -594,6 +594,12 @@ class CityEnvironment {
     };
     for (const g of gateDefs) {
       const horiz = g.iz !== 0; // wall runs along X (north/south)
+      // v3.81 STEP 3 boss entry: is gate ke toodne wale hisse (daant,
+      // lintel, salaiyaan, saamne ka malba) + deewaar ke dono tukde —
+      // boss pehli baar aaye to ye sab tod ke bada gap banata hai.
+      const breakables = [];
+      const wallSegs = [];
+      const caveParts = [];
       const c = horiz ? g.gx : g.gz; // gap centre along wall axis
       const fixed = horiz ? g.gz : g.gx;
       // wall segments either side of the breach
@@ -607,11 +613,16 @@ class CityEnvironment {
         const segMats = horiz
           ? [plainConcreteMat, plainConcreteMat, plainConcreteMat, plainConcreteMat, segMat, segMat]
           : [segMat, segMat, plainConcreteMat, plainConcreteMat, plainConcreteMat, plainConcreteMat];
-        if (horiz) addBox(segMats, len, wallHeight + 0.12, wallThickness, mid, wallHeight / 2 - 0.06, fixed);
-        else addBox(segMats, wallThickness, wallHeight + 0.12, len, fixed, wallHeight / 2 - 0.06, mid);
-        this.obstacles.push(horiz
+        const segMesh = horiz
+          ? addBox(segMats, len, wallHeight + 0.12, wallThickness, mid, wallHeight / 2 - 0.06, fixed)
+          : addBox(segMats, wallThickness, wallHeight + 0.12, len, fixed, wallHeight / 2 - 0.06, mid);
+        const segObs = horiz
           ? { x: mid, z: fixed, width: len, depth: wallThickness, height: wallHeight, isVaultable: false }
-          : { x: fixed, z: mid, width: wallThickness, depth: len, height: wallHeight, isVaultable: false });
+          : { x: fixed, z: mid, width: wallThickness, depth: len, height: wallHeight, isVaultable: false };
+        this.obstacles.push(segObs);
+        // v3.81: boss breach par ye tukda bahar ki taraf sarak ke gap
+        // chauda karega (side = gap ke kis taraf hai ye tukda)
+        wallSegs.push({ mesh: segMesh, obs: segObs, len, mid, side: mid < c ? -1 : 1 });
       }
       // jagged broken teeth at breach edges — kinare andar ki taraf
       // ghuse hue taaki gap patla aur toota lage, darwaza nahi
@@ -627,8 +638,9 @@ class CityEnvironment {
           // pakda). Ab har daant ki motai alag hai, isliye aage wali
           // satahein 5cm ke farak par hain; koi do satah chipki nahi.
           const toothDepth = wallThickness - 0.22 - i * 0.1; // 1.28 / 1.18 / 1.08
-          if (horiz) addBox(toothMat, 0.36, h + 0.12, toothDepth, along, h / 2 - 0.06, fixed);
-          else addBox(toothMat, toothDepth, h + 0.12, 0.36, fixed, h / 2 - 0.06, along);
+          breakables.push(horiz
+            ? addBox(toothMat, 0.36, h + 0.12, toothDepth, along, h / 2 - 0.06, fixed)
+            : addBox(toothMat, toothDepth, h + 0.12, 0.36, fixed, h / 2 - 0.06, along));
         });
         // rubble pile at breach foot (sides only, path centre clear)
         for (let i = 0; i < 7; i++) {
@@ -645,7 +657,7 @@ class CityEnvironment {
             new THREE.MeshStandardMaterial({ color: 0x4a3428, roughness: 0.7, metalness: 0.6 }));
           rod.position.set(horiz ? along : fixed, 3.1 - i * 0.8, horiz ? fixed : along);
           rod.rotation.z = side * (horiz ? 0.95 : 0.2); rod.rotation.x = horiz ? 0.2 : side * 0.95;
-          this.scene.add(rod);
+          this.scene.add(rod); breakables.push(rod);
         }
       }
       // v3.77 gap ke upar tooti hui patti (lintel) + latke hue tukde:
@@ -654,14 +666,16 @@ class CityEnvironment {
       // v3.79: lintel/latke tukde bhi daanton se alag plane par —
       // pehle lintel ki satah daanton wali plane par thi aur latke
       // tukde sirf 3mm peeche the, wahi upar flicker karta tha.
-      if (horiz) addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.48, c, wallHeight - 0.34, fixed);
-      else addBox(plainConcreteMat, wallThickness - 0.48, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c);
+      breakables.push(horiz
+        ? addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.48, c, wallHeight - 0.34, fixed)
+        : addBox(plainConcreteMat, wallThickness - 0.48, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c));
       [[-0.72, 0.55], [-0.25, 0.34], [0.3, 0.62], [0.78, 0.4]].forEach(([off, hh], ci) => {
         const along = c + off;
         const y = wallHeight - 0.74 - hh / 2 + 0.06;
         const chunkDepth = wallThickness - 0.62 - ci * 0.07; // har tukda alag plane
-        if (horiz) addBox(plainConcreteMat, 0.42, hh, chunkDepth, along, y, fixed);
-        else addBox(plainConcreteMat, chunkDepth, hh, 0.42, fixed, y, along);
+        breakables.push(horiz
+          ? addBox(plainConcreteMat, 0.42, hh, chunkDepth, along, y, fixed)
+          : addBox(plainConcreteMat, chunkDepth, hh, 0.42, fixed, y, along));
       });
       // v3.76 gap ke saamne malba + tedhi salaiyaan: player ko dekh ke
       // lage rasta band hai, bahar nahi nikal sakta. Beech me neeche
@@ -676,8 +690,8 @@ class CityEnvironment {
         const rz = horiz ? fixed + g.iz * inOff : along;
         // v3.77: malba textured concrete, neeche zameen me dhansa hua
         // (pehle flat grey tha aur neeche wala kinara flicker karta tha)
-        addBox(plainConcreteMat, horiz ? sz : sz * 0.8, pileH + 0.1, horiz ? sz * 0.8 : sz,
-          rx, pileH / 2 - 0.05, rz, Math.random() * 3, (Math.random() - 0.5) * 0.45);
+        breakables.push(addBox(plainConcreteMat, horiz ? sz : sz * 0.8, pileH + 0.1, horiz ? sz * 0.8 : sz,
+          rx, pileH / 2 - 0.05, rz, Math.random() * 3, (Math.random() - 0.5) * 0.45));
       }
       // tedhi tooti salaiyaan gap ke aar-paar (X shape) — rasta band lage
       const rodMat = new THREE.MeshStandardMaterial({ color: 0x3d2c22, roughness: 0.65, metalness: 0.6 });
@@ -690,7 +704,7 @@ class CityEnvironment {
         rod.position.set(g.gx + g.ix * 0.25, cr.y, g.gz + g.iz * 0.25);
         if (horiz) rod.rotation.z = Math.PI / 2 + cr.tilt;
         else rod.rotation.x = Math.PI / 2 + cr.tilt;
-        this.scene.add(rod);
+        this.scene.add(rod); breakables.push(rod);
       }
       // v3.76 andheri gufa: patli gali, upar chhat, sab kaala unlit —
       // andar koi roshni nahi dikhti, zombie andhere se nikalta hai.
@@ -707,12 +721,14 @@ class CityEnvironment {
         const wall = horiz ? addBox(caveMat2, 1.1, 6.4, caveDepth, ax, 3.2, az)
           : addBox(caveMat2, caveDepth, 6.4, 1.1, ax, 3.2, az);
         wall.castShadow = false; wall.receiveShadow = false;
+        caveParts.push({ mesh: wall, side }); // v3.81 breach par bahar sarkegi
       }
       // gufa ki chhat (aasmaan/roshni andar na dikhe)
       const roof = horiz
         ? addBox(caveMat, gapHalf * 2 + 2.72, 0.5, caveDepth, g.gx, 4.35, g.gz - g.iz * caveOut)
         : addBox(caveMat, caveDepth, 0.5, gapHalf * 2 + 2.72, g.gx - g.ix * caveOut, 4.35, g.gz);
       roof.castShadow = false; roof.receiveShadow = false;
+      caveParts.push({ mesh: roof, side: 0 });
       const bx = g.gx - g.ix * 5.6, bz = g.gz - g.iz * 5.6;
       const back = horiz ? addBox(caveMat, 6.5, 6.5, 1, bx, 3.25, bz)
         : addBox(caveMat, 1, 6.5, 6.5, bx, 3.25, bz);
@@ -723,16 +739,24 @@ class CityEnvironment {
         ? addBox(caveMat, gapHalf * 2 + 0.9, 0.09, caveDepth, g.gx, -0.065, g.gz - g.iz * caveOut)
         : addBox(caveMat, caveDepth, 0.09, gapHalf * 2 + 0.9, g.gx - g.ix * caveOut, -0.065, g.gz);
       floor.castShadow = false; floor.receiveShadow = false;
+      caveParts.push({ mesh: floor, side: 0 });
       // invisible wall: player gate se bahar nahi (zombie ke liye khula)
-      this.obstacles.push(horiz
+      const playerWallObs = horiz
         ? { x: g.gx, z: g.gz, width: gapHalf * 2, depth: wallThickness, height: wallHeight, isVaultable: false, playerOnly: true }
-        : { x: g.gx, z: g.gz, width: wallThickness, depth: gapHalf * 2, height: wallHeight, isVaultable: false, playerOnly: true });
+        : { x: g.gx, z: g.gz, width: wallThickness, depth: gapHalf * 2, height: wallHeight, isVaultable: false, playerOnly: true };
+      this.obstacles.push(playerWallObs);
       // warning beacon above breach (blink jab zombie is gate se aa raha ho)
       const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
       const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), beaconMat);
       beacon.position.set(g.gx + g.iz * 1.62 + g.ix * 0.85, 3.7, g.gz + g.ix * 1.62 + g.iz * 0.85);
       this.scene.add(beacon);
-      this.gates.push({ x: g.gx, z: g.gz, ix: g.ix, iz: g.iz, warnT: 0, beaconMat, phase: Math.random() * 10 });
+      // v3.81: asal jagah yaad rakho taaki restart par deewaar wapas ban sake
+      for (const m of breakables) {
+        m.userData._orig = { p: m.position.clone(), r: m.rotation.clone() };
+      }
+      this.gates.push({ x: g.gx, z: g.gz, ix: g.ix, iz: g.iz, warnT: 0, beaconMat,
+        phase: Math.random() * 10, horiz, breakables, wallSegs, caveParts,
+        playerWallObs, broken: false });
     }
 
     this._initInsideDressing(addBox, rubbleMat, darkMat);
@@ -1401,6 +1425,191 @@ class CityEnvironment {
   // v3.74 gate warning: zombie is gate se aa raha hai
   warnGate(i) {
     if (this.gates && this.gates[i]) this.gates[i].warnT = 2.6;
+  }
+
+  // v3.81 STEP 3 — BOSS BREACH: boss pehli baar gate ki deewaar tod ke
+  // ghusta hai. Daant/lintel/salaiyaan/malba andar ki taraf ud ke girte
+  // hain, deewaar ke dono tukde bahar sarak ke gap 2.1m se ~4.3m chauda
+  // ho jata hai, dhool ka gubbaar uthta hai. Gap us match ke liye bada
+  // hi rehta hai (boss ne tod diya); restart par resetBossBreach()
+  // deewaar wapas bana deta hai. Player wali invisible wall naye gap
+  // ke hisaab se chaudi ho jati hai — player phir bhi bahar nahi ja sakta.
+  breakGate(i) {
+    const g = this.gates && this.gates[i];
+    if (!g || g.broken) return false;
+    g.broken = true;
+    this._breachDebris = this._breachDebris || [];
+    this._breachDust = this._breachDust || [];
+    const widen = 1.1; // har taraf itna aur gap
+    for (const seg of g.wallSegs) {
+      const newLen = seg.len - widen;
+      const newMid = seg.mid + seg.side * (widen / 2);
+      if (g.horiz) { seg.mesh.scale.x = newLen / seg.len; seg.mesh.position.x = newMid; seg.obs.x = newMid; seg.obs.width = newLen; }
+      else { seg.mesh.scale.z = newLen / seg.len; seg.mesh.position.z = newMid; seg.obs.z = newMid; seg.obs.depth = newLen; }
+    }
+    if (g.horiz) g.playerWallObs.width = (1.05 + widen) * 2;
+    else g.playerWallObs.depth = (1.05 + widen) * 2;
+    for (const cp of g.caveParts) {
+      if (cp.side === 0) { // chhat/farsh chauda karo taaki kinare na dikhen
+        if (g.horiz) cp.mesh.scale.x = 1.55; else cp.mesh.scale.z = 1.55;
+      } else if (g.horiz) cp.mesh.position.x += cp.side * (widen + 0.25);
+      else cp.mesh.position.z += cp.side * (widen + 0.25);
+    }
+    // toote hisse andar ki taraf udte hain
+    for (const m of g.breakables) {
+      const hgt = (m.geometry && m.geometry.parameters && m.geometry.parameters.height) || 0.4;
+      // bade tukde (daant/lintel) side me giren, boss ke saamne nahi —
+      // pehle andar ud ke boss ko dhak dete the (screenshot me pakda)
+      const alongOff = g.horiz ? (m.position.x - g.x) : (m.position.z - g.z);
+      const sideSign = alongOff >= 0 ? 1 : -1;
+      const big = hgt > 1.2;
+      const inward = big ? 0.7 + Math.random() * 0.9 : 1.6 + Math.random() * 2.4;
+      const sideways = big ? sideSign * (1.8 + Math.random() * 1.4) : (Math.random() - 0.5) * 1.8;
+      this._breachDebris.push({
+        mesh: m, restY: Math.min(0.4, hgt * 0.28),
+        vx: g.ix * inward + (g.horiz ? sideways : (Math.random() - 0.5) * 0.8),
+        vy: big ? 0.3 + Math.random() * 0.7 : 1.0 + Math.random() * 2.0,
+        vz: g.iz * inward + (g.horiz ? (Math.random() - 0.5) * 0.8 : sideways),
+        rx: (Math.random() - 0.5) * (big ? 3.2 : 7),
+        rz: (Math.random() - 0.5) * (big ? 3.2 : 7),
+        settled: false
+      });
+    }
+    // chhote tukde aur (malba udta dikhe)
+    if (!this._breachChunkMat) {
+      this._breachChunkMat = new THREE.MeshStandardMaterial({ color: 0x4b5766, roughness: 0.97 });
+      this._breachChunkGeo = new THREE.BoxGeometry(1, 1, 1);
+    }
+    for (let k = 0; k < 26; k++) {
+      const sz = 0.12 + Math.random() * 0.34;
+      const m = new THREE.Mesh(this._breachChunkGeo, this._breachChunkMat);
+      m.scale.set(sz, sz * (0.5 + Math.random() * 0.7), sz * 0.8);
+      const along = (Math.random() - 0.5) * 3.4;
+      m.position.set(
+        g.x + (g.horiz ? along : (Math.random() - 0.5) * 0.8),
+        0.4 + Math.random() * 3.6,
+        g.z + (g.horiz ? (Math.random() - 0.5) * 0.8 : along));
+      m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      m.castShadow = true;
+      this.scene.add(m);
+      this._breachDebris.push({
+        mesh: m, extra: true, restY: sz * 0.3,
+        vx: g.ix * (2.6 + Math.random() * 4.2) + (Math.random() - 0.5) * 2.2,
+        vy: 1.6 + Math.random() * 3.0,
+        vz: g.iz * (2.6 + Math.random() * 4.2) + (Math.random() - 0.5) * 2.2,
+        rx: (Math.random() - 0.5) * 11, rz: (Math.random() - 0.5) * 11,
+        settled: false
+      });
+    }
+    // dhool ka gubbaar
+    if (!this._dustTex) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+      const ctx = cv.getContext('2d');
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(150,142,130,0.55)');
+      grad.addColorStop(0.55, 'rgba(128,120,110,0.28)');
+      grad.addColorStop(1, 'rgba(140,132,120,0)');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, 128, 128);
+      this._dustTex = new THREE.CanvasTexture(cv);
+    }
+    for (let k = 0; k < 14; k++) {
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this._dustTex, transparent: true, depthWrite: false, opacity: 0
+      }));
+      const along = (Math.random() - 0.5) * 3.8;
+      spr.position.set(
+        g.x + (g.horiz ? along : g.ix * Math.random() * 1.6),
+        0.5 + Math.random() * 3.4,
+        g.z + (g.horiz ? g.iz * Math.random() * 1.6 : along));
+      this.scene.add(spr);
+      this._breachDust.push({
+        spr, t: -Math.random() * 0.35, dur: 1.5 + Math.random() * 1.1,
+        vx: g.ix * (0.7 + Math.random() * 1.3), vy: 0.35 + Math.random() * 0.6,
+        vz: g.iz * (0.7 + Math.random() * 1.3),
+        size: 1.1 + Math.random() * 1.5
+      });
+    }
+    if (this.warnGate) this.warnGate(i);
+    return true;
+  }
+
+  // Skip dabane par: malba turant gira hua, dhool gayab, gap bada.
+  finishBossBreach(i) {
+    const g = this.gates && this.gates[i];
+    if (!g) return;
+    if (!g.broken) this.breakGate(i);
+    for (let k = 0; k < 90; k++) this._updateBreach(1 / 30);
+    if (this._breachDust) for (const d of this._breachDust) this.scene.remove(d.spr);
+    this._breachDust = [];
+  }
+
+  // Restart: deewaar wapas jaisi thi (gap patla, daant/salaiyaan apni jagah)
+  resetBossBreach() {
+    if (this._breachDebris) {
+      for (const d of this._breachDebris) if (d.extra) this.scene.remove(d.mesh);
+    }
+    this._breachDebris = [];
+    if (this._breachDust) for (const d of this._breachDust) this.scene.remove(d.spr);
+    this._breachDust = [];
+    if (!this.gates) return;
+    for (const g of this.gates) {
+      if (!g.broken) continue;
+      g.broken = false;
+      for (const m of g.breakables) {
+        if (m.userData._orig) {
+          m.position.copy(m.userData._orig.p);
+          m.rotation.copy(m.userData._orig.r);
+        }
+        m.visible = true;
+      }
+      for (const seg of g.wallSegs) {
+        seg.mesh.scale.set(1, 1, 1);
+        if (g.horiz) { seg.mesh.position.x = seg.mid; seg.obs.x = seg.mid; seg.obs.width = seg.len; }
+        else { seg.mesh.position.z = seg.mid; seg.obs.z = seg.mid; seg.obs.depth = seg.len; }
+      }
+      if (g.horiz) g.playerWallObs.width = 2.1; else g.playerWallObs.depth = 2.1;
+      for (const cp of g.caveParts) {
+        cp.mesh.scale.set(1, 1, 1);
+        if (cp.side !== 0) {
+          if (g.horiz) cp.mesh.position.x -= cp.side * 1.35;
+          else cp.mesh.position.z -= cp.side * 1.35;
+        }
+      }
+    }
+  }
+
+  _updateBreach(delta) {
+    if (this._breachDebris) {
+      for (const d of this._breachDebris) {
+        if (d.settled) continue;
+        d.vy -= 13.5 * delta;
+        d.mesh.position.x += d.vx * delta;
+        d.mesh.position.y += d.vy * delta;
+        d.mesh.position.z += d.vz * delta;
+        d.mesh.rotation.x += d.rx * delta;
+        d.mesh.rotation.z += d.rz * delta;
+        if (d.mesh.position.y <= d.restY) {
+          d.mesh.position.y = d.restY;
+          if (Math.abs(d.vy) > 2.2) { d.vy = -d.vy * 0.28; d.vx *= 0.55; d.vz *= 0.55; d.rx *= 0.5; d.rz *= 0.5; }
+          else d.settled = true;
+        }
+      }
+    }
+    if (this._breachDust) {
+      for (let k = this._breachDust.length - 1; k >= 0; k--) {
+        const d = this._breachDust[k];
+        d.t += delta;
+        if (d.t < 0) continue;
+        const f = d.t / d.dur;
+        if (f >= 1) { this.scene.remove(d.spr); this._breachDust.splice(k, 1); continue; }
+        d.spr.position.x += d.vx * delta;
+        d.spr.position.y += d.vy * delta;
+        d.spr.position.z += d.vz * delta;
+        const sc = d.size * (0.55 + f * 1.7);
+        d.spr.scale.set(sc, sc * 0.82, 1);
+        d.spr.material.opacity = 0.34 * Math.sin(Math.PI * Math.min(1, f * 1.12));
+      }
+    }
   }
 
   // v3.60 — APOCALYPSE SKY REDESIGN. Cloud SPRITES REMOVED entirely:
@@ -2475,6 +2684,7 @@ class CityEnvironment {
   }
 
   update(delta, time) {
+    this._updateBreach(delta); // v3.81 boss breach malba/dhool
     // v3.55: clouds drift + distant lightning.
     this._updateSky(delta);
     this._updateOutsideCity(delta, time);
