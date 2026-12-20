@@ -553,7 +553,14 @@ class CityEnvironment {
     const wallMat = wallMats[0];
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x11161e, roughness: 0.95 });
     const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x1d242e, roughness: 0.97 });
-    const plainConcreteMat = new THREE.MeshStandardMaterial({ color: 0x2e3742, roughness: 0.96 });
+    // v3.77 toote kinare/malba: plain flat grey nahi, asal concrete texture.
+    // (Zakariya v3.76: gap ke agal-bagal texture nahi dikh raha tha.)
+    const brokenTex = makeWallTex(99173, ['#525e6b', '#47525f', '#39434f']);
+    brokenTex.repeat.set(0.4, 1);
+    const plainConcreteMat = new THREE.MeshStandardMaterial({
+      map: brokenTex, bumpMap: brokenTex, bumpScale: 0.18,
+      color: 0xc9d2dc, roughness: 0.97, metalness: 0.02
+    });
     const wallThickness = 1.5;
     const wallHeight = 5.0;
     const boundary = 32;
@@ -583,8 +590,15 @@ class CityEnvironment {
       for (const [a, b] of [[-boundary - 0.75, c - gapHalf], [c + gapHalf, boundary + 0.75]]) {
         const len = b - a, mid = (a + b) / 2;
         const segMat = wallMats[wallMatIdx++ % wallMats.length];
-        if (horiz) addBox(segMat, len, wallHeight, wallThickness, mid, wallHeight / 2, fixed);
-        else addBox(segMat, wallThickness, wallHeight, len, fixed, wallHeight / 2, mid);
+        // v3.77: gap ki taraf wala kinara (end cap) aur upar wala hissa
+        // broken concrete texture se — pehle poori deewaar wala texture
+        // 1.5m kinare par sikud ke grey/sky jaisa lagta tha. Neeche 0.06
+        // dhansa diya taaki zameen ke saath kinara flicker na kare.
+        const segMats = horiz
+          ? [plainConcreteMat, plainConcreteMat, plainConcreteMat, plainConcreteMat, segMat, segMat]
+          : [segMat, segMat, plainConcreteMat, plainConcreteMat, plainConcreteMat, plainConcreteMat];
+        if (horiz) addBox(segMats, len, wallHeight + 0.12, wallThickness, mid, wallHeight / 2 - 0.06, fixed);
+        else addBox(segMats, wallThickness, wallHeight + 0.12, len, fixed, wallHeight / 2 - 0.06, mid);
         this.obstacles.push(horiz
           ? { x: mid, z: fixed, width: len, depth: wallThickness, height: wallHeight, isVaultable: false }
           : { x: fixed, z: mid, width: wallThickness, depth: len, height: wallHeight, isVaultable: false });
@@ -596,8 +610,12 @@ class CityEnvironment {
         heights.forEach((h, i) => {
           const along = c + side * (gapHalf + 0.08 - i * 0.27);
           const toothMat = plainConcreteMat;
-          if (horiz) addBox(toothMat, 0.36, h, wallThickness, along, h / 2, fixed);
-          else addBox(toothMat, wallThickness, h, 0.36, fixed, h / 2, along);
+          // v3.77 flicker fix: pehle daant ki motai deewaar ke barabar thi,
+          // aage/peeche wale hisse deewaar se bilkul chipke (coplanar) the
+          // isiliye z-fighting flicker hota tha. Ab 0.1 patla (dono taraf
+          // halka dhansa hua toota kinara) aur neeche zameen me dhansa.
+          if (horiz) addBox(toothMat, 0.36, h + 0.12, wallThickness - 0.1, along, h / 2 - 0.06, fixed);
+          else addBox(toothMat, wallThickness - 0.1, h + 0.12, 0.36, fixed, h / 2 - 0.06, along);
         });
         // rubble pile at breach foot (sides only, path centre clear)
         for (let i = 0; i < 7; i++) {
@@ -605,7 +623,7 @@ class CityEnvironment {
           const out = (Math.random() - 0.5) * 2.2;
           const sz = 0.3 + Math.random() * 0.6;
           const rx = horiz ? along : fixed + out, rz = horiz ? fixed + out : along;
-          addBox(rubbleMat, sz, sz * 0.55, sz * 0.8, rx, sz * 0.24, rz, Math.random() * 3, (Math.random() - 0.5) * 0.5);
+          addBox(plainConcreteMat, sz, sz * 0.55, sz * 0.8, rx, sz * 0.24, rz, Math.random() * 3, (Math.random() - 0.5) * 0.5);
         }
         // exposed rebar rods leaning out of the breach edges
         for (let i = 0; i < 3; i++) {
@@ -616,6 +634,17 @@ class CityEnvironment {
           rod.rotation.z = side * (horiz ? 0.95 : 0.2); rod.rotation.x = horiz ? 0.2 : side * 0.95;
           this.scene.add(rod);
         }
+      }
+      // v3.77 gap ke upar tooti hui patti (lintel) + latke hue tukde:
+      // pehle gap upar tak khula tha, upar se aasmaan/building dikhti thi.
+      // Motai deewaar se kam hai taaki aage wala hissa chipka na ho.
+      if (horiz) addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.1, c, wallHeight - 0.34, fixed);
+      else addBox(plainConcreteMat, wallThickness - 0.1, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c);
+      for (const [off, hh] of [[-0.72, 0.55], [-0.25, 0.34], [0.3, 0.62], [0.78, 0.4]]) {
+        const along = c + off;
+        const y = wallHeight - 0.74 - hh / 2 + 0.06;
+        if (horiz) addBox(plainConcreteMat, 0.42, hh, wallThickness - 0.16, along, y, fixed);
+        else addBox(plainConcreteMat, wallThickness - 0.16, hh, 0.42, fixed, y, along);
       }
       // v3.76 gap ke saamne malba + tedhi salaiyaan: player ko dekh ke
       // lage rasta band hai, bahar nahi nikal sakta. Beech me neeche
@@ -628,8 +657,10 @@ class CityEnvironment {
         const inOff = 0.55 + Math.random() * 0.5; // andar ki taraf
         const rx = horiz ? along : fixed + g.ix * inOff;
         const rz = horiz ? fixed + g.iz * inOff : along;
-        addBox(rubbleMat, horiz ? sz : sz * 0.8, pileH, horiz ? sz * 0.8 : sz,
-          rx, pileH / 2, rz, Math.random() * 3, (Math.random() - 0.5) * 0.45);
+        // v3.77: malba textured concrete, neeche zameen me dhansa hua
+        // (pehle flat grey tha aur neeche wala kinara flicker karta tha)
+        addBox(plainConcreteMat, horiz ? sz : sz * 0.8, pileH + 0.1, horiz ? sz * 0.8 : sz,
+          rx, pileH / 2 - 0.05, rz, Math.random() * 3, (Math.random() - 0.5) * 0.45);
       }
       // tedhi tooti salaiyaan gap ke aar-paar (X shape) — rasta band lage
       const rodMat = new THREE.MeshStandardMaterial({ color: 0x3d2c22, roughness: 0.65, metalness: 0.6 });
@@ -646,28 +677,35 @@ class CityEnvironment {
       }
       // v3.76 andheri gufa: patli gali, upar chhat, sab kaala unlit —
       // andar koi roshni nahi dikhti, zombie andhere se nikalta hai.
+      // v3.77 flicker fix: pehle gufa ki side deewaarein gap ke kinare
+      // wali satah se bilkul chipki (coplanar) thi aur deewaar ke andar
+      // tak ghusi thi — kinaron par kaala/concrete flicker hota tha.
+      // Ab gufa deewaar ke peeche se shuru hoti hai, andar ki chaudaai
+      // gap se thodi zyada hai, koi satah kisi se chipki nahi hai.
+      const caveOut = 4.35, caveDepth = 7.25; // aage wala kinara deewaar ke peeche
       for (const side of [-1, 1]) {
-        const along = c + side * (gapHalf + 0.55);
-        const ax = horiz ? along : fixed - g.ix * 3.7;
-        const az = horiz ? fixed - g.iz * 3.7 : along;
-        const wall = horiz ? addBox(caveMat2, 1.1, 6.4, 7.6, ax, 3.2, az)
-          : addBox(caveMat2, 7.6, 6.4, 1.1, ax, 3.2, az);
+        const along = c + side * (gapHalf + 0.9);
+        const ax = horiz ? along : fixed - g.ix * caveOut;
+        const az = horiz ? fixed - g.iz * caveOut : along;
+        const wall = horiz ? addBox(caveMat2, 1.1, 6.4, caveDepth, ax, 3.2, az)
+          : addBox(caveMat2, caveDepth, 6.4, 1.1, ax, 3.2, az);
         wall.castShadow = false; wall.receiveShadow = false;
       }
       // gufa ki chhat (aasmaan/roshni andar na dikhe)
       const roof = horiz
-        ? addBox(caveMat, gapHalf * 2 + 2.2, 0.5, 7.6, g.gx, 4.35, g.gz - g.iz * 3.7)
-        : addBox(caveMat, 7.6, 0.5, gapHalf * 2 + 2.2, g.gx - g.ix * 3.7, 4.35, g.gz);
+        ? addBox(caveMat, gapHalf * 2 + 2.9, 0.5, caveDepth, g.gx, 4.35, g.gz - g.iz * caveOut)
+        : addBox(caveMat, caveDepth, 0.5, gapHalf * 2 + 2.9, g.gx - g.ix * caveOut, 4.35, g.gz);
       roof.castShadow = false; roof.receiveShadow = false;
       const bx = g.gx - g.ix * 5.6, bz = g.gz - g.iz * 5.6;
       const back = horiz ? addBox(caveMat, 6.5, 6.5, 1, bx, 3.25, bz)
         : addBox(caveMat, 1, 6.5, 6.5, bx, 3.25, bz);
       back.castShadow = false; back.receiveShadow = false;
-      // gufa ka farsh — kaala
-      const floor = new THREE.Mesh(new THREE.PlaneGeometry(horiz ? 4.6 : 7.8, horiz ? 7.8 : 4.6), caveMat);
-      floor.rotation.x = -Math.PI / 2;
-      floor.position.set(g.gx - g.ix * 3.7, 0.02, g.gz - g.iz * 3.7);
-      this.scene.add(floor);
+      // gufa ka farsh — kaala dabba (pehle patli plane zameen se 2cm upar
+      // thi, gap ke saamne neeche flicker karti thi)
+      const floor = horiz
+        ? addBox(caveMat, gapHalf * 2 + 0.9, 0.09, caveDepth, g.gx, 0.0, g.gz - g.iz * caveOut)
+        : addBox(caveMat, caveDepth, 0.09, gapHalf * 2 + 0.9, g.gx - g.ix * caveOut, 0.0, g.gz);
+      floor.castShadow = false; floor.receiveShadow = false;
       // invisible wall: player gate se bahar nahi (zombie ke liye khula)
       this.obstacles.push(horiz
         ? { x: g.gx, z: g.gz, width: gapHalf * 2, depth: wallThickness, height: wallHeight, isVaultable: false, playerOnly: true }
