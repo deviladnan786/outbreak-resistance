@@ -1597,7 +1597,7 @@ class OutbreakGame {
         if (this.environment && this.environment.breakGate) this.environment.breakGate(cs.gateIdx);
         this.addTrauma(0.85);
         if (window.soundEngine && window.soundEngine.playWallBreak) window.soundEngine.playWallBreak();
-        this.showThreatBanner('SKELETON', 'BOSS — IT BREAKS THROUGH WALLS',
+        this.showThreatBanner('BONE BRUTE', 'BOSS — IT BREAKS THROUGH WALLS', // v3.82 asal zombie naam (SKELETON model file naam tha)
           { kicker: 'WARNING', boss: true, dur: 4200 });
         boss.playClip('run', 0.05);
       }

@@ -694,9 +694,11 @@ html, body {
   padding: 14px 34px 16px;
 }
 .threat-banner.boss .threat-banner-name {
-  font-size: clamp(44px, 9vw, 84px);
-  letter-spacing: .22em;
-  text-indent: .22em;
+  /* v3.82 BONE BRUTE lamba naam — ek line me fit, mobile par bhi */
+  font-size: clamp(32px, 7vw, 68px);
+  letter-spacing: .14em;
+  text-indent: .14em;
+  white-space: nowrap;
 }
 .threat-banner.boss .threat-banner-sub { font-size: clamp(10px, 2vw, 14px); }
 
