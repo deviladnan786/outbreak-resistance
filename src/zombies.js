@@ -67,11 +67,102 @@ const _loadFailedUrls = new Set();
 window.__lowSpec = (navigator.hardwareConcurrency || 8) <= 4 ||
   (navigator.deviceMemory || 8) <= 4 ||
   /Android|iPhone|iPad/i.test(navigator.userAgent || '');
-window.__loadStats = { bytes: 0, lastAt: Date.now(), speedKbps: 0, active: 0 };
+window.__loadStats = { bytes: 0, lastAt: Date.now(), speedKbps: 0, active: 0, queued: 0, current: [], resets: 0, pausedUntil: 0 };
+// v3.65 RELIABLE LOADING (Zakariya console v3.64: ERR_CONNECTION_RESET /
+// HTTP2_PING_FAILED thunder+walk-forward, parasite/skeleton 30s stall,
+// loading 27% par atki). Root cause: load queue 6 parallel + audio ke
+// 18 sample fetch + 3 music fetch SAB ek saath queue ke bahar ja rahe
+// the (~27 connection) — HTTP/2 connection hi toot raha tha. Ab EK hi
+// queue sab ke liye (FBX/GLB/texture/audio/music), cap 3; connection
+// reset par queue 2.5s pause + cap 2 (30s ke liye), phir resume.
+// Retry slot hold nahi karta (backoff me dusri file chalti hai).
 const _loadQueue = [];
 let _loadActive = 0;
-let _bgActive = 0;
-let _lastBgStart = 0;
+let _loadSeq = 0;
+let _loadCap = 3;
+let _capReducedUntil = 0;
+let _queuePauseUntil = 0;
+let _pumpTimer = null;
+const _activeUrls = new Map();
+// Badi files pehle (same priority me): lambi file sabse pehle shuru ho
+// to aakhir me ek badi file ke liye % atka nahi rehta.
+const _SIZE_HINTS = [
+  [/leon_welded\.glb/, 3500000], [/revenant\.fbx/, 1200000],
+  [/romero\.fbx/, 900000], [/music_(tension|battle|boss)/, 700000],
+  [/zombiegirl\.fbx/, 420000], [/skeleton\.fbx/, 380000],
+  [/prisoner\.fbx/, 370000], [/parasite\.fbx/, 360000],
+  [/thunder_far/, 310000], [/thunder_mid/, 230000], [/thunder_near/, 220000]
+];
+function _sizeHint(url) {
+  for (const [re, n] of _SIZE_HINTS) if (re.test(url)) return n;
+  return 0;
+}
+function _noteBytes(n) {
+  const st = window.__loadStats, now = Date.now();
+  const dt = Math.max(now - st.lastAt, 1) / 1000;
+  st.bytes += n;
+  st.speedKbps = Math.round((st.speedKbps * 0.7) + ((n * 8 / 1000 / dt) * 0.3));
+  st.lastAt = now;
+}
+function _isConnError(err) {
+  const s = String((err && err.message) || err || '');
+  return /failed to fetch|network|connection|reset|stall|abort/i.test(s);
+}
+function _onConnReset() {
+  const now = Date.now();
+  window.__loadStats.resets++;
+  _queuePauseUntil = Math.max(_queuePauseUntil, now + 2500);
+  window.__loadStats.pausedUntil = _queuePauseUntil;
+  _loadCap = 2; _capReducedUntil = now + 30000;
+  console.warn('[Load] connection issue — queue 2.5s pause, cap 2 (30s)');
+  _schedulePump(2600);
+}
+function _schedulePump(ms) {
+  if (_pumpTimer) return;
+  _pumpTimer = setTimeout(() => { _pumpTimer = null; _pumpLoadQueue(); }, ms);
+}
+function _enqueueLoad(priority, url, run) {
+  _loadQueue.push({ priority, url, size: _sizeHint(url), seq: _loadSeq++, run });
+  window.__loadStats.queued = _loadQueue.length;
+  _pumpLoadQueue();
+}
+// Shared queued fetch (audio/music bhi isi queue se — v3.65). Retry
+// exponential backoff + jitter, slot backoff me free.
+window.__queuedFetch = function (url, priority) {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
+    const tryOnce = (done) => {
+      attempt++;
+      fetch(url).then(async (resp) => {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + url);
+        const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
+        let buf;
+        if (reader) {
+          const chunks = []; let total = 0;
+          for (;;) {
+            const { done: rdDone, value } = await reader.read();
+            if (rdDone) break;
+            chunks.push(value); total += value.length; _noteBytes(value.length);
+          }
+          buf = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) { buf.set(c, off); off += c.length; }
+          buf = buf.buffer;
+        } else buf = await resp.arrayBuffer();
+        done(); resolve(buf);
+      }).catch((err) => {
+        done();
+        if (_isConnError(err)) _onConnReset();
+        if (attempt < 4) {
+          const delay = Math.min(12000, 1500 * Math.pow(2, attempt - 1)) + Math.random() * 1000;
+          console.warn('[Load] ' + url + ' failed (attempt ' + attempt + '/4), retrying in ' + (delay / 1000).toFixed(1) + 's');
+          setTimeout(() => _enqueueLoad(priority, url, tryOnce), delay);
+        } else reject(err);
+      });
+    };
+    _enqueueLoad(priority != null ? priority : 3, url, tryOnce);
+  });
+};
 // v3.62 ZERO-LAG PARSE GATE (Zakariya: match ke beech download start
 // hone par lag phir se). Root cause v3.60/61: _idleForParse 20s baad
 // FORCE parse kar deta tha chahe combat chal raha ho, aur zombie 12m
@@ -128,31 +219,24 @@ function _idleForParse(cb) {
 }
 window.__pumpLoadQueue = () => _pumpLoadQueue();
 function _pumpLoadQueue() {
-  _loadQueue.sort((a, b) => a.priority - b.priority);
-  while (_loadActive < 6 && _loadQueue.length) { // v3.61 parallel downloads
-    // v3.58: background streaming must not lag early gameplay —
-    // priority>=5 jobs wait until __bgLoadNotBefore (set 25s after
-    // match start), never run while essential jobs are queued, and
-    // run max 2 at a time.
-    const head = _loadQueue[0];
-    if (head.priority >= 4) { // 4=Leon deferred, 5=zombie bg
-      // v3.62: loading screen ke dauraan naye background downloads
-      // shuru nahi hote — jo chal rahe hain wo khatm hokar parse honge
-      // (gate unke parse backlog ke zero hone ka wait karta hai), baki
-      // match me async cache honge. Isse loading bounded rehti hai.
-      // v3.63: SAB download loading screen par hi — bg jobs bhi
-      // loading ke dauraan chalte hain, match me kuch download nahi.
-      // Background DOWNLOADS parallel (4), match me bhi — download
-      // async hai, parse gate alag se band hai, lag nahi aata.
-      if (head.priority >= 5 && _bgActive >= 4) return;
-    }
+  const now = Date.now();
+  if (_loadCap < 3 && now > _capReducedUntil) _loadCap = 3;
+  if (now < _queuePauseUntil) { _schedulePump(_queuePauseUntil - now + 50); return; }
+  // Priority pehle, phir badi file pehle, phir FIFO.
+  _loadQueue.sort((a, b) => (a.priority - b.priority) || (b.size - a.size) || (a.seq - b.seq));
+  while (_loadActive < _loadCap && _loadQueue.length) {
     const job = _loadQueue.shift();
-    const isBg = job.priority >= 5;
-    if (isBg) { _bgActive++; _lastBgStart = Date.now(); }
+    window.__loadStats.queued = _loadQueue.length;
     _loadActive++; window.__loadStats.active = _loadActive;
+    _activeUrls.set(job, job.url);
+    window.__loadStats.current = Array.from(_activeUrls.values());
+    let released = false;
     job.run(() => {
-      _loadActive--; if (isBg) _bgActive--;
-      window.__loadStats.active = _loadActive; _pumpLoadQueue();
+      if (released) return; released = true;
+      _loadActive--; _activeUrls.delete(job);
+      window.__loadStats.active = _loadActive;
+      window.__loadStats.current = Array.from(_activeUrls.values());
+      _pumpLoadQueue();
     });
   }
 }
@@ -164,14 +248,18 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
   const failedBefore = _loadFailedUrls.has(url);
   const bustId = ++_loadBustSeq;
   const failAttempt = (err, done) => {
+    // v3.65: slot turant free (backoff me dusri file chalegi), retry
+    // exponential backoff + jitter ke saath queue me wapas.
+    done();
+    if (_isConnError(err)) _onConnReset();
     if (attempt < maxAttempts) {
-      const delay = 2000 * attempt;
-      console.warn('[Load] ' + url + ' failed (attempt ' + attempt + '/' + maxAttempts + '), retrying in ' + (delay / 1000) + 's');
-      setTimeout(() => tryOnce(done), delay);
+      const delay = Math.min(12000, 1500 * Math.pow(2, attempt - 1)) + Math.random() * 1000;
+      console.warn('[Load] ' + url + ' failed (attempt ' + attempt + '/' + maxAttempts + '), retrying in ' + (delay / 1000).toFixed(1) + 's');
+      setTimeout(() => _enqueueLoad(priority, url, tryOnce), delay);
     } else {
       console.warn('[Load] ' + url + ' failed after ' + maxAttempts + ' attempts — giving up');
       _loadFailedUrls.add(url);
-      done(); onError(err);
+      onError(err);
     }
   };
   const tryOnce = (done) => {
@@ -183,11 +271,13 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
       ? url + (url.indexOf('?') === -1 ? '?' : '&') + 'r=' + bustId + '_' + attempt
       : url;
     let timer = null;
+    const abortCtl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     const armStall = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (settled) return;
         settled = true;
+        if (abortCtl) { try { abortCtl.abort(); } catch (e) {} } // v3.65 hung fetch connection free karo
         console.warn('[Load] STALL ' + url + ' (attempt ' + attempt + '/' + maxAttempts + ': no bytes for ' + (stallMs / 1000) + 's)');
         failAttempt(new Error('load stall: ' + url), done);
       }, stallMs);
@@ -200,7 +290,7 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
     const isGlb = loader.parse && /\.glb(\?|$)/i.test(url);
     const isBgTex = priority >= 5 && /\.(webp|png|jpe?g)(\?|$)/i.test(url);
     if (isFbx || isGlb || isBgTex) {
-      fetch(fetchUrl).then(async (resp) => {
+      fetch(fetchUrl, abortCtl ? { signal: abortCtl.signal } : undefined).then(async (resp) => {
         if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + url);
         const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
         let buf;
@@ -212,11 +302,7 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
             if (settled) return;
             armStall();
             chunks.push(value); total += value.length;
-            const st = window.__loadStats, now = Date.now();
-            const dt = Math.max(now - st.lastAt, 1) / 1000;
-            st.bytes += value.length;
-            st.speedKbps = Math.round((st.speedKbps * 0.7) + ((value.length * 8 / 1000 / dt) * 0.3));
-            st.lastAt = now;
+            _noteBytes(value.length);
           }
           buf = new Uint8Array(total);
           let off = 0;
@@ -271,18 +357,13 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
         armStall(); // bytes are flowing — never kill a slow download
         if (ev.loaded > lastLoaded) {
           const delta = ev.loaded - lastLoaded; lastLoaded = ev.loaded;
-          const st = window.__loadStats, now = Date.now();
-          const dt = Math.max(now - st.lastAt, 1) / 1000;
-          st.bytes += delta;
-          st.speedKbps = Math.round((st.speedKbps * 0.7) + ((delta * 8 / 1000 / dt) * 0.3));
-          st.lastAt = now;
+          _noteBytes(delta);
         }
       },
       (err) => { if (settled) return; settled = true; clearTimeout(timer); failAttempt(err, done); }
     );
   };
-  _loadQueue.push({ priority, run: (done) => tryOnce(done) });
-  _pumpLoadQueue();
+  _enqueueLoad(priority, url, tryOnce);
 }
 
 const ZOMBIE_TYPES = {
@@ -1592,26 +1673,28 @@ class ZombieManager {
   _loadTextureShared(file) {
     if (this._texCache.has(file)) return this._texCache.get(file);
     const url = 'assets/zombies/fbx/tex/' + file;
-    const attempt = (n) => new Promise((resolve, reject) => {
-      const img = new Image();
-      const timer = setTimeout(() => { img.src = ''; reject(new Error('texture timeout ' + url)); }, 90000);
-      img.onload = () => {
-        clearTimeout(timer);
-        const done = () => {
-          const tex = new THREE.Texture(img);
-          tex.needsUpdate = true;
-          this._texLoadedUrls.add(file);
-          resolve(tex);
+    // v3.65: texture bhi shared queue se (pehle Image() seedha ja raha
+    // tha — queue cap ke bahar ~10 aur parallel, wahi reset ki wajah).
+    const attempt = (n) => window.__queuedFetch(n > 1 ? url + '?r=' + n + '_' + Date.now() : url, 1)
+      .then((buf) => new Promise((resolve, reject) => {
+        const img = new Image();
+        const objUrl = URL.createObjectURL(new Blob([buf]));
+        img.onload = () => {
+          const done = () => {
+            const tex = new THREE.Texture(img);
+            tex.needsUpdate = true;
+            this._texLoadedUrls.add(file);
+            resolve(tex);
+          };
+          if (img.decode) img.decode().then(done).catch(done); else done();
         };
-        if (img.decode) img.decode().then(done).catch(done); else done();
-      };
-      img.onerror = () => { clearTimeout(timer); reject(new Error('texture load failed ' + url)); };
-      img.src = n > 1 ? url + '?r=' + n + '_' + Date.now() : url;
-    }).catch((err) => {
-      if (n >= 8) throw err;
-      console.warn('[Zombies] Texture ' + file + ' attempt ' + n + ' failed, retrying…');
-      return new Promise((res) => setTimeout(res, Math.min(8000, 1000 * n))).then(() => attempt(n + 1));
-    });
+        img.onerror = () => { URL.revokeObjectURL(objUrl); reject(new Error('texture decode failed ' + url)); };
+        img.src = objUrl;
+      })).catch((err) => {
+        if (n >= 3) throw err;
+        console.warn('[Zombies] Texture ' + file + ' attempt ' + n + ' failed, retrying…');
+        return new Promise((res) => setTimeout(res, Math.min(8000, 1500 * n) + Math.random() * 1000)).then(() => attempt(n + 1));
+      });
     const promise = attempt(1);
     this._texCache.set(file, promise);
     return promise;

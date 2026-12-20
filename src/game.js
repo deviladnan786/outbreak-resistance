@@ -123,7 +123,10 @@ class OutbreakGame {
     // The loading screen still gates the match start on START.
     setTimeout(() => {
       if (this._matchStarted) return;
-      try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] menu preload player', e); }
+      // v3.65: thunder loading set me — audio samples (shared queue se)
+    // abhi shuru karo taaki gate unka wait kare, match me download na ho.
+    try { if (window.soundEngine) window.soundEngine.ensureContext(); } catch (e) { console.error('[Load] audio loader crashed', e); }
+    try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] menu preload player', e); }
       try { if (this.zombieManager && this.zombieManager.beginWave1Load) this.zombieManager.beginWave1Load(); } catch (e) { console.error('[Load] menu preload zombies', e); }
       try { if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad(); } catch (e) { console.error('[Load] menu preload deferred', e); }
       const stuntPoll = setInterval(() => {
@@ -174,6 +177,9 @@ class OutbreakGame {
     window.__loadingGateHold = false; // v3.63 sab loading par hi download hoga
     // v3.59: each loader isolated — a crash in one must never block
     // the others or the progress screen (that was the stuck-0% bug).
+    // v3.65: thunder loading set me — audio samples (shared queue se)
+    // abhi shuru karo taaki gate unka wait kare, match me download na ho.
+    try { if (window.soundEngine) window.soundEngine.ensureContext(); } catch (e) { console.error('[Load] audio loader crashed', e); }
     try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] player loader crashed', e); }
     try { if (this.zombieManager && this.zombieManager.beginWave1Load) this.zombieManager.beginWave1Load(); } catch (e) { console.error('[Load] zombie loader crashed', e); }
     // v3.63 (Zakariya: beech me load/download mat karo, loading me hi
@@ -283,6 +289,14 @@ class OutbreakGame {
     // Leon first (the single biggest item), then his textures, then the
     // oldest pending wave-1 item.
     const currentLoadItem = () => {
+      // v3.65: jo file ABHI download ho rahi hai wahi dikhao + queue
+      // pause ho to RECONNECTING — % atka lage hi nahi.
+      const st0 = window.__loadStats || {};
+      if (st0.pausedUntil && Date.now() < st0.pausedUntil) return 'RECONNECTING…';
+      if (st0.current && st0.current.length) {
+        const f = decodeURIComponent(st0.current[0].split('/').pop().split('?')[0]);
+        return 'LOADING: ' + f.toUpperCase() + (st0.queued ? ' (+' + st0.queued + ' QUEUED)' : '');
+      }
       const p = this.player, zm = this.zombieManager;
       if (p && !p.isSurvivorLoaded) {
         if (p._leonLoadFailed) return 'LEON — LOAD FAILED';
@@ -358,6 +372,7 @@ class OutbreakGame {
       if (pl && pl.animProgress) { const ap = pl.animProgress(); done += ap[0]; total += Math.max(ap[1], 55); }
       else total += 55;
       if (zm && zm.allTotal) { done += zm.allLoadedCount(); total += zm.allTotal(); }
+      total += 3; if (window.soundEngine && window.soundEngine.thunderSettledCount) done += window.soundEngine.thunderSettledCount(); // v3.65 thunder set
       let p = 0.02 + 0.96 * (total ? done / total : 0);
       if (window.__parseStats && window.__parseStats.queued > 0) p = Math.min(p, 0.97);
       return Math.min(p, 0.99);
@@ -372,6 +387,7 @@ class OutbreakGame {
         pl.animsSettled && pl.animsSettled() &&
         pl.actions && pl.actions['idleAiming'] &&
         zm && zm.allSettled && zm.allSettled() &&
+        (!window.soundEngine || !window.soundEngine.thunderSettled || window.soundEngine.thunderSettled()) &&
         !(window.__parseStats && window.__parseStats.queued > 0) &&
         !(window.__loadStats && window.__loadStats.active > 0));
     };
@@ -398,7 +414,8 @@ class OutbreakGame {
       if (itemEl) {
         const item = currentLoadItem();
         const st = window.__loadStats || {};
-        const speedTxt = st.speedKbps ? ' · ' + st.speedKbps + ' kbps' : '';
+        const liveSpeed = (st.lastAt && Date.now() - st.lastAt < 2500) ? st.speedKbps : 0;
+        const speedTxt = liveSpeed ? ' · ' + liveSpeed + ' kbps' : '';
         const mbTxt = st.bytes ? ' · ' + (st.bytes / 1048576).toFixed(1) + ' MB' : '';
         const fullItem = item + speedTxt + mbTxt;
         if (fullItem !== lastItem) { itemEl.textContent = fullItem; lastItem = fullItem; }

@@ -51,7 +51,12 @@ class SoundEngine {
     this._musicBuffers = {};
     this._musicRaw = {}; // name -> Promise<ArrayBuffer> (fetched pre-gesture)
     this._menuMusicEnabled = true;
-    this.preloadMusic();
+    this._samplesStarted = false;
+    this._samplesSettled = new Set(); // v3.65 thunder loading-set gate
+    // v3.65: music preload ek tick baad — tab tak zombies.js ki shared
+    // load queue ban chuki hogi, music bhi usi cap-3 queue se jayega
+    // (pehle 18 sample + 3 music + 6 FBX ek saath connection tod rahe the).
+    setTimeout(() => this.preloadMusic(), 0);
     this.initOnInteraction();
   }
 
@@ -117,14 +122,31 @@ class SoundEngine {
   }
 
   // Fetch + decode every real sample. Failures are silent (synth fallback).
+  // v3.65: sab shared load queue se (cap 3 total) — thunder pehle
+  // (priority 2, loading set me hai), baki samples priority 3.
   loadSamples() {
+    if (this._samplesStarted) return;
+    this._samplesStarted = true;
     for (const [name, url] of Object.entries(AUDIO_SAMPLES)) {
-      fetch(url)
-        .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-        .then((buf) => this.ctx.decodeAudioData(buf))
+      const prio = name.startsWith('thunder') ? 2 : 3;
+      const get = window.__queuedFetch
+        ? window.__queuedFetch(url, prio)
+        : fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+      get.then((buf) => this.ctx.decodeAudioData(buf))
         .then((audioBuf) => { this.buffers[name] = audioBuf; })
-        .catch(() => { /* keep synth fallback */ });
+        .catch(() => { /* keep synth fallback */ })
+        .then(() => { this._samplesSettled.add(name); });
     }
+  }
+  // v3.65 loading gate: teeno thunder settled (load ya fail+synth
+  // fallback) tabhi match — thunder match ke beech download nahi hoga.
+  thunderSettled() {
+    return ['thunderNear', 'thunderMid', 'thunderFar']
+      .every((n) => this._samplesSettled.has(n));
+  }
+  thunderSettledCount() {
+    return ['thunderNear', 'thunderMid', 'thunderFar']
+      .filter((n) => this._samplesSettled.has(n)).length;
   }
 
   // Play a decoded real sample through the master gain. Returns true if played.
@@ -164,9 +186,11 @@ class SoundEngine {
     this._musicFiles = files;
     for (const [name, url] of Object.entries(files)) {
       if (this._musicRaw[name]) continue;
-      const attempt = (n) => fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-        .catch(err => { if (n < 4) return new Promise(res => setTimeout(res, 1500 * n)).then(() => attempt(n + 1)); throw err; });
-      this._musicRaw[name] = attempt(1);
+      // v3.65: shared queue (retry/backoff queue ke andar hai)
+      const attempt = () => window.__queuedFetch
+        ? window.__queuedFetch(url, 3)
+        : fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+      this._musicRaw[name] = attempt();
       this._musicRaw[name].catch(() => {}); // decoded later; avoid unhandled rejection
     }
   }
@@ -705,7 +729,7 @@ class SoundEngine {
     const name = tier === 'near' ? 'thunderNear' : tier === 'mid' ? 'thunderMid' : 'thunderFar';
     const buf = this.buffers[name];
     if (buf) {
-      const vol = tier === 'near' ? 0.95 : tier === 'mid' ? 0.85 : 0.78;
+      const vol = tier === 'near' ? 0.95 : tier === 'mid' ? 1.35 : 1.55; // v3.65 door/beech clearly sunai de (Zakariya: sirf paas wala suna), paas waisa hi
       const src = this.ctx.createBufferSource(); src.buffer = buf;
       const g = this.ctx.createGain();
       const now = this.ctx.currentTime;

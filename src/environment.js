@@ -609,13 +609,17 @@ class CityEnvironment {
     const roll = Math.random();
     const tier = roll < 0.60 ? 'far' : roll < 0.90 ? 'mid' : 'near';
     this._boltTier = tier;
+    // v3.65 (Zakariya: bijli ab bhi map ke paas girti lag rahi):
+    // tiers visually saaf alag — FAR horizon ke bilkul paas, chhoti
+    // unchai (topY 15-19), patli lakeer, map se door zameen par;
+    // NEAR map ke paas side, unchi moti tez. MID beech me.
     const T = {
-      far:  { rad: 86 + Math.random() * 3,  topY: 38 + Math.random() * 6, botY: 2 + Math.random() * 4,
-              core: 0.16, inner: 0.42, glow: 0.95, glowOp: 0.10, flash: 0.55 },
-      mid:  { rad: 78 + Math.random() * 6,  topY: 36 + Math.random() * 6, botY: 0 + Math.random() * 3,
-              core: 0.26, inner: 0.68, glow: 1.45, glowOp: 0.12, flash: 0.85 },
-      near: { rad: 62 + Math.random() * 10, topY: 34 + Math.random() * 6, botY: 0,
-              core: 0.44, inner: 1.10, glow: 2.10, glowOp: 0.14, flash: 1.20 }
+      far:  { rad: 87 + Math.random() * 2,  topY: 15 + Math.random() * 4, botY: 0,
+              core: 0.10, inner: 0.28, glow: 0.60, glowOp: 0.08, flash: 0.45 },
+      mid:  { rad: 72 + Math.random() * 6,  topY: 24 + Math.random() * 5, botY: 0,
+              core: 0.24, inner: 0.62, glow: 1.30, glowOp: 0.11, flash: 0.85 },
+      near: { rad: 44 + Math.random() * 10, topY: 34 + Math.random() * 7, botY: 0,
+              core: 0.50, inner: 1.25, glow: 2.30, glowOp: 0.14, flash: 1.20 }
     }[tier];
     this._flashScale = T.flash;
     const rad = T.rad;
