@@ -12,7 +12,6 @@ attack on swing, death once then silent.
 
 Other SFX: SoundBible CC-BY 3.0 (attribution required; credit line:
 "Sound effects by Mike Koenig and Kibblesbob via SoundBible.com, CC-BY 3.0"):
-- player_hurt.mp3    — "Groan And Grunt" by SoundBible.com (author: Mike Koenig)
 - gunshot.mp3        — "M4A1 Single" by Kibblesbob, SoundBible.com
 - hit_tick.mp3       — "Button Click" by SoundBible.com (author: Mike Koenig)
 - melee_punch.mp3    — "Boxing Punches" by SoundBible.com (author: Mike Koenig)
@@ -47,3 +46,12 @@ trim (silence/hiss removed), short fade-in/out, moderate volume.
   https://freesound.org/people/cognito%20perceptu/sounds/347853/ — CC0
 - thunder_far.mp3 — "Thunder (in distance)" by Martineerok
   https://freesound.org/people/Martineerok/sounds/264825/ — CC0
+
+v3.67 — player voice (Zakariya ear picks), Freesound CC0 (public
+domain, commercial use, no attribution required):
+- player_hurt.mp3 — "Voice_AdultMale_PainGrunts_01.wav" by MrFossy
+  https://freesound.org/people/MrFossy/sounds/547203/ — CC0
+  (zombie hit par, 0.8s cooldown)
+- player_death.mp3 — "Voice_AdultMale_DeathScream_07.wav" by MrFossy
+  https://freesound.org/people/MrFossy/sounds/547186/ — CC0
+  (marne par ek baar, bina shabd wali groan)

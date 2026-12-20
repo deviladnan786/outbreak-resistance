@@ -1998,7 +1998,7 @@ class ZombieManager {
     // and FEEL that a real hit landed (not just proximity drain).
     if (window.showDamageVignette) window.showDamageVignette();
     if (p && p.playHitReaction && !p.isDying) p.playHitReaction();
-    if (window.soundEngine && window.soundEngine.playHurt) window.soundEngine.playHurt();
+    if (p.hp > 0 && window.soundEngine && window.soundEngine.playHurt) window.soundEngine.playHurt(); // v3.67 killing blow par hurt nahi, death voice chalegi
     // PLAYER DEATH (v3.18): do NOT show the game-over popup the same frame
     // HP hits 0. Flag the player as dying — his update plays the full
     // 'dyingKneel' animation first, and only then calls onPlayerDeath()
@@ -2006,6 +2006,7 @@ class ZombieManager {
     // for the animation.
     if (p.hp <= 0 && !p.isDying) {
       p.isDying = true;
+      if (window.soundEngine && window.soundEngine.playPlayerDeath) window.soundEngine.playPlayerDeath(); // v3.67 ek baar
     }
   }
 

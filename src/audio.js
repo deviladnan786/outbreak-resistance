@@ -10,7 +10,8 @@
 const AUDIO_SAMPLES = {
   gunshot: 'assets/audio/gunshot.mp3',
   hitTick: 'assets/audio/hit_tick.mp3',
-  hurt: 'assets/audio/player_hurt.mp3',
+  hurt: 'assets/audio/player_hurt.mp3', // v3.67 Zakariya pick A (MrFossy CC0)
+  playerDeath: 'assets/audio/player_death.mp3', // v3.67 pick new3 (MrFossy CC0)
   // v3.42 — per-type zombie voices (ear-passed set): common / boss / girl.
   commonIdle1: 'assets/audio/zombie_common_idle1.mp3',
   commonIdle2: 'assets/audio/zombie_common_idle2.mp3',
@@ -128,7 +129,7 @@ class SoundEngine {
     if (this._samplesStarted) return;
     this._samplesStarted = true;
     for (const [name, url] of Object.entries(AUDIO_SAMPLES)) {
-      const prio = name.startsWith('thunder') ? 2 : 3;
+      const prio = (name.startsWith('thunder') || name==='hurt' || name==='playerDeath') ? 2 : 3;
       const get = window.__queuedFetch
         ? window.__queuedFetch(url, prio)
         : fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
@@ -147,6 +148,27 @@ class SoundEngine {
   thunderSettledCount() {
     return ['thunderNear', 'thunderMid', 'thunderFar']
       .filter((n) => this._samplesSettled.has(n)).length;
+  }
+  // v3.67 player voice loading set (hurt + death settled tabhi match)
+  playerVoiceSettled() {
+    return ['hurt', 'playerDeath'].every((n) => this._samplesSettled.has(n));
+  }
+  playerVoiceSettledCount() {
+    return ['hurt', 'playerDeath'].filter((n) => this._samplesSettled.has(n)).length;
+  }
+  // v3.67 player hurt voice — zombie hit par, 0.8s cooldown (spam nahi)
+  playHurt() {
+    if (!this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    if (this._lastHurtAt && now - this._lastHurtAt < 0.8) return;
+    this._lastHurtAt = now;
+    this.playSample('hurt', 0.95);
+  }
+  // v3.67 player death voice — marne par ek baar
+  playPlayerDeath() {
+    if (this._playerDeathPlayed) return;
+    this._playerDeathPlayed = true;
+    this.playSample('playerDeath', 1.0);
   }
 
   // Play a decoded real sample through the master gain. Returns true if played.

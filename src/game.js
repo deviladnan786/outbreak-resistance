@@ -373,6 +373,7 @@ class OutbreakGame {
       else total += 55;
       if (zm && zm.allTotal) { done += zm.allLoadedCount(); total += zm.allTotal(); }
       total += 3; if (window.soundEngine && window.soundEngine.thunderSettledCount) done += window.soundEngine.thunderSettledCount(); // v3.65 thunder set
+      total += 2; if (window.soundEngine && window.soundEngine.playerVoiceSettledCount) done += window.soundEngine.playerVoiceSettledCount(); // v3.67 player voice set
       let p = 0.02 + 0.96 * (total ? done / total : 0);
       if (window.__parseStats && window.__parseStats.queued > 0) p = Math.min(p, 0.97);
       return Math.min(p, 0.99);
@@ -388,6 +389,7 @@ class OutbreakGame {
         pl.actions && pl.actions['idleAiming'] &&
         zm && zm.allSettled && zm.allSettled() &&
         (!window.soundEngine || !window.soundEngine.thunderSettled || window.soundEngine.thunderSettled()) &&
+        (!window.soundEngine || !window.soundEngine.playerVoiceSettled || window.soundEngine.playerVoiceSettled()) &&
         !(window.__parseStats && window.__parseStats.queued > 0) &&
         !(window.__loadStats && window.__loadStats.active > 0));
     };
@@ -647,6 +649,7 @@ class OutbreakGame {
     p._deathTriggered = false;
     p._deathOverlayShown = false;
     p._deathTimer = 0;
+    if (window.soundEngine) window.soundEngine._playerDeathPlayed = false; // v3.67 restart par death voice phir chalegi
     p.ammoClip = p.maxClip;
     p.ammoReserve = 180;
     p.stamina = 100;
