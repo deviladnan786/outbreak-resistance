@@ -685,9 +685,9 @@ class SoundEngine {
     noise.start();
   }
 
-  // v3.55: distant thunder — synthesized brown-noise rumble, no audio
-  // file/licence needed. Soft + low (master is 0.35, peak here ~0.16),
-  // slow attack so it reads as far away, never startling.
+  // v3.61: REAL thunder, FULL volume (Zakariya: garaj naturally bahut
+  // tez hoti hai, clearly sunai de, music ke upar). Sharp crack +
+  // deep rumble + sub. Master 0.35 + compressor clip se bachata hai.
   playThunder() {
     if (!this.ctx || !this.enabled) return;
     const now = this.ctx.currentTime;
@@ -704,15 +704,26 @@ class SoundEngine {
     src.buffer = buffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.setValueAtTime(900, now);
     lp.frequency.exponentialRampToValueAtTime(75, now + dur);
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.35);
-    gain.gain.setValueAtTime(0.16, now + 0.8);
+    gain.gain.exponentialRampToValueAtTime(1.5, now + 0.12);
+    gain.gain.setValueAtTime(1.5, now + 0.7);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     src.connect(lp); lp.connect(gain); gain.connect(this.masterGain);
     src.start(now); src.stop(now + dur);
+    // Sharp crack on top (bijli ki kadak).
+    const crackBuf = this.ctx.createBuffer(1, this.ctx.sampleRate * 0.4, this.ctx.sampleRate);
+    const cd = crackBuf.getChannelData(0);
+    for (let i = 0; i < cd.length; i++) cd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / cd.length, 2.2);
+    const crack = this.ctx.createBufferSource(); crack.buffer = crackBuf;
+    const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 700;
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(1.1, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    crack.connect(hp); hp.connect(cGain); cGain.connect(this.masterGain);
+    crack.start(now);
     // Sub rumble underneath.
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
@@ -720,7 +731,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(34, now + 2.2);
     const oGain = this.ctx.createGain();
     oGain.gain.setValueAtTime(0.0001, now);
-    oGain.gain.exponentialRampToValueAtTime(0.05, now + 0.4);
+    oGain.gain.exponentialRampToValueAtTime(0.35, now + 0.25);
     oGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
     osc.connect(oGain); oGain.connect(this.masterGain);
     osc.start(now); osc.stop(now + 2.7);

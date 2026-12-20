@@ -528,7 +528,7 @@ class CityEnvironment {
           // Cloud shading: dark storm bases, lighter billowing tops,
           // warm underlight near the burning horizon.
           float billow = smoothstep(0.35, 0.95, n2 + (n1 - 0.5) * 0.6);
-          vec3 cloudDark = vec3(0.055, 0.06, 0.075);
+          vec3 cloudDark = vec3(0.10, 0.11, 0.14);
           vec3 cloudLit  = vec3(0.24, 0.26, 0.32);
           vec3 cloudCol = mix(cloudDark, cloudLit, billow);
           cloudCol += vec3(0.30, 0.10, 0.03) * band * side * (1.0 - billow);
@@ -547,9 +547,15 @@ class CityEnvironment {
           gl_FragColor = vec4(col, 1.0);
         }`
     });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 18), skyMat);
+    // v3.61 BLACK SHAPE FIX: dome radius was 120 with camera far=140,
+    // centred on origin — near the map edge the far side of the dome
+    // (120+32=152) crossed the far plane and got CLIPPED, leaving a
+    // huge black polygon hole in the sky. Dome now radius 90 and
+    // follows the camera every frame, so it can never clip.
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(90, 32, 18), skyMat);
     dome.renderOrder = -10;
     dome.frustumCulled = false;
+    this._skyDome = dome;
     this.scene.add(dome);
     this.clouds = null; // v3.60 sprites gone — shader clouds only
 
@@ -559,7 +565,7 @@ class CityEnvironment {
     this._boltGroup.renderOrder = -5;
     this.scene.add(this._boltGroup);
 
-    this._nextLightning = 6 + Math.random() * 6; // first strike soon
+    this._nextLightning = 4 + Math.random() * 4; // v3.61 first strike jaldi (4-8s)
     this._flashSeq = null;
     this._flashStart = 0;
     this._skyTime = 0;
@@ -585,9 +591,10 @@ class CityEnvironment {
       cam.getWorldDirection(fwd);
       ang = Math.atan2(fwd.z, fwd.x) + (Math.random() - 0.5) * 1.5;
     }
-    const rad = 92 + Math.random() * 14;
+    const rad = 70 + Math.random() * 12;
     if (this.skyUniforms) this.skyUniforms.uBoltAz.value.set(Math.cos(ang), Math.sin(ang));
-    const top = new THREE.Vector3(Math.cos(ang) * rad, 78 + Math.random() * 12, Math.sin(ang) * rad);
+    const cx = cam ? cam.position.x : 0, cz = cam ? cam.position.z : 0;
+    const top = new THREE.Vector3(cx + Math.cos(ang) * rad, 62 + Math.random() * 10, cz + Math.sin(ang) * rad);
     const bottom = new THREE.Vector3(
       top.x + (Math.random() - 0.5) * 12, 4 + Math.random() * 6,
       top.z + (Math.random() - 0.5) * 12);
@@ -662,7 +669,7 @@ class CityEnvironment {
     const seq = [[0, 1.0], [0.14, 0.45], [0.26, 1.0], [0.48, 0.55], [0.66, 0.9], [0.92, 0.35], [1.25, 0.0]];
     this._flashSeq = seq;
     this._flashStart = this._skyTime;
-    const delay = 700 + Math.random() * 1800;
+    const delay = 350 + Math.random() * 900; // v3.61 paas ka toofan, garaj jaldi+tez
     setTimeout(() => {
       if (window.soundEngine && window.soundEngine.playThunder) {
         window.soundEngine.playThunder();
@@ -673,6 +680,9 @@ class CityEnvironment {
   _updateSky(delta) {
     if (!this.skyUniforms) return;
     this._skyTime += delta;
+    // v3.61: sky dome camera ke saath chalta hai (far-plane clip = black shape)
+    const _cam = window.game && window.game.camera;
+    if (_cam && this._skyDome) this._skyDome.position.copy(_cam.position);
 
     this.skyUniforms.uTime.value = this._skyTime; // slow cloud drift
 
@@ -694,7 +704,13 @@ class CityEnvironment {
       }
     } else if (this._skyTime >= this._nextLightning) {
       this._triggerLightning();
-      this._nextLightning = this._skyTime + 16 + Math.random() * 26;
+      // v3.61 professional random interval: kabhi jaldi, kabhi der,
+      // fixed/predictable nahi, pareshan bhi nahi.
+      const r = Math.random();
+      const gap = r < 0.5 ? 8 + Math.random() * 8
+        : r < 0.85 ? 16 + Math.random() * 14
+        : 30 + Math.random() * 18;
+      this._nextLightning = this._skyTime + gap;
     }
 
     this.skyUniforms.uFlash.value = flash;

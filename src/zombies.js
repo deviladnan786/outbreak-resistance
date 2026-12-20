@@ -110,7 +110,7 @@ function _idleForParse(cb) {
 }
 function _pumpLoadQueue() {
   _loadQueue.sort((a, b) => a.priority - b.priority);
-  while (_loadActive < 4 && _loadQueue.length) {
+  while (_loadActive < 6 && _loadQueue.length) { // v3.61 parallel downloads
     // v3.58: background streaming must not lag early gameplay —
     // priority>=5 jobs wait until __bgLoadNotBefore (set 25s after
     // match start), never run while essential jobs are queued, and
@@ -119,9 +119,10 @@ function _pumpLoadQueue() {
     if (head.priority >= 5) {
       const waitMs = (window.__bgLoadNotBefore || 0) - Date.now();
       if (waitMs > 0) { setTimeout(_pumpLoadQueue, Math.min(waitMs, 5000)); return; }
-      if (_bgActive >= 1) return; // one background file at a time
-      const gapMs = 1200 - (Date.now() - _lastBgStart);
-      if (_lastBgStart && gapMs > 0) { setTimeout(_pumpLoadQueue, gapMs); return; }
+      // v3.61: background DOWNLOADS parallel (4) — pending/atkna band.
+      // Parse ab bhi idle/combat gate par 1-at-a-time hota hai, download
+      // async hai isliye lag nahi aata.
+      if (_bgActive >= 4) return;
     }
     const job = _loadQueue.shift();
     const isBg = job.priority >= 5;
@@ -451,7 +452,10 @@ const DEFERRED_CLIPS = new Set(['hit_feral', 'death_feral', 'slam', 'sweep', 'ro
 // v3.57: only chase/attack/death/hit for wave-1 types gate the match
 // start; every other clip streams in background after gameplayStart.
 const ESSENTIAL_CLIPS = ['walk_revenant', 'attack_revenant', 'death_revenant',
-  'crawl_revenant', 'walk_drunk', 'walk_zombie', 'attack', 'death_shambler', 'hit_shambler', 'crawl'];
+  'crawl_revenant', 'walk_drunk', 'walk_zombie', 'attack', 'death_shambler', 'hit_shambler', 'crawl',
+  // v3.61 CRAWLER DEATH: dying_lying background me tha — crawler marne
+  // par death anim play hi nahi hoti thi, gayab ho jata tha.
+  'dying_lying', 'dying_lying_revenant'];
 // v3.60 T-POSE FIX: zombiegirl chase is 'walk_zombie' but it was a
 // BACKGROUND clip (walk_creeping was essential instead) — she spawned
 // before her chase clip arrived and stood in T-pose. Essential now
@@ -1474,7 +1478,8 @@ class ZombieManager {
   _clipsReady(key) {
     const cfg = ZOMBIE_TYPES[key];
     if (!cfg) return false;
-    const need = [cfg.chase, cfg.attack, cfg.death, cfg.attackAlt].filter(Boolean);
+    const need = [cfg.chase, cfg.attack, cfg.death, cfg.attackAlt,
+      key === 'walker' ? 'dying_lying_revenant' : 'dying_lying'].filter(Boolean);
     return need.every((c) => !!this.clips[c]);
   }
 
