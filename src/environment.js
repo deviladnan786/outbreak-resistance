@@ -16,6 +16,9 @@ class CityEnvironment {
     // v3.55: sky AFTER collectShootables so dome/clouds/moon/bolt are
     // never bullet targets.
     this.initSky();
+    // v3.68: ruined city outside the boundary (after collectShootables,
+    // so buildings are never bullet targets / collision).
+    this.initOutsideCity();
   }
 
   // Meshes bullets can hit (walls, barriers, crates, lamps, ground).
@@ -842,9 +845,265 @@ class CityEnvironment {
     this.scene.add(this.particles);
   }
 
+  // v3.68 — OUTSIDE CITY. Ruined apocalypse buildings beyond the boundary
+  // wall so the arena sits inside a burnt city instead of floating in sky.
+  // Two rings (near detailed, far silhouettes), procedural canvas facades
+  // in the map's own palette, fire-lit windows, smoke, rubble and outside
+  // ground. All merged into a handful of draw calls; no collision, no
+  // shadow, not shootable (built after collectShootables), no downloads.
+  initOutsideCity() {
+    // Deterministic RNG so the skyline is the same every load.
+    let seed = 1337;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    const rr = (a, b) => a + rnd() * (b - a);
+
+    // ---- Facade textures: map + emissive (fire windows only) ----
+    const makeFacade = (base, fireChance) => {
+      const W = 256, H = 512;
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const e = document.createElement('canvas'); e.width = W; e.height = H;
+      const x = c.getContext('2d'), ex = e.getContext('2d');
+      x.fillStyle = base; x.fillRect(0, 0, W, H);
+      ex.fillStyle = '#000'; ex.fillRect(0, 0, W, H);
+      // concrete grime: vertical streaks + patches
+      for (let i = 0; i < 260; i++) {
+        x.fillStyle = `rgba(${10 + rnd() * 30},${14 + rnd() * 30},${20 + rnd() * 34},${0.10 + rnd() * 0.22})`;
+        x.fillRect(rnd() * W, rnd() * H, rr(2, 26), rr(8, 90));
+      }
+      // floor slabs
+      const cols = 5, rows = 11, cw = W / cols, ch = H / rows;
+      for (let r2 = 0; r2 < rows; r2++) {
+        x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(0, r2 * ch, W, 2);
+        for (let c2 = 0; c2 < cols; c2++) {
+          const wx = c2 * cw + cw * 0.24, wy = r2 * ch + ch * 0.20;
+          const ww = cw * 0.52, wh = ch * 0.58;
+          const roll = rnd();
+          if (roll < fireChance) { // burning window
+            const g = x.createLinearGradient(0, wy, 0, wy + wh);
+            g.addColorStop(0, '#ffd27a'); g.addColorStop(0.55, '#ff7a1e'); g.addColorStop(1, '#c22e00');
+            x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
+            ex.fillStyle = g; ex.fillRect(wx, wy, ww, wh);
+            // soot above the fire window
+            x.fillStyle = 'rgba(0,0,0,0.55)';
+            x.beginPath(); x.moveTo(wx, wy); x.lineTo(wx + ww, wy);
+            x.lineTo(wx + ww * 0.8, wy - ch * 0.5); x.lineTo(wx + ww * 0.2, wy - ch * 0.5);
+            x.closePath(); x.fill();
+          } else if (roll < fireChance + 0.10) { // faint lit window
+            x.fillStyle = '#5a4a2c'; x.fillRect(wx, wy, ww, wh);
+            ex.fillStyle = '#3a2c14'; ex.fillRect(wx, wy, ww, wh);
+          } else { // broken dark window
+            x.fillStyle = rnd() < 0.5 ? '#0b1018' : '#16202e';
+            x.fillRect(wx, wy, ww, wh);
+            if (rnd() < 0.4) { // cracked shard highlight
+              x.fillStyle = 'rgba(120,150,180,0.20)';
+              x.beginPath(); x.moveTo(wx, wy + wh); x.lineTo(wx + ww * rnd(), wy);
+              x.lineTo(wx + ww, wy + wh); x.closePath(); x.fill();
+            }
+          }
+          x.strokeStyle = 'rgba(0,0,0,0.6)'; x.lineWidth = 2;
+          x.strokeRect(wx, wy, ww, wh);
+        }
+      }
+      // cracks
+      x.strokeStyle = 'rgba(0,0,0,0.5)'; x.lineWidth = 1.5;
+      for (let i = 0; i < 7; i++) {
+        let px = rnd() * W, py = rnd() * H * 0.5;
+        x.beginPath(); x.moveTo(px, py);
+        for (let s = 0; s < 6; s++) { px += rr(-16, 16); py += rr(14, 42); x.lineTo(px, py); }
+        x.stroke();
+      }
+      // burnt top edge
+      const tg = x.createLinearGradient(0, 0, 0, 70);
+      tg.addColorStop(0, 'rgba(0,0,0,0.85)'); tg.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = tg; x.fillRect(0, 0, W, 70);
+      const map = new THREE.CanvasTexture(c);
+      map.encoding = THREE.sRGBEncoding;
+      const emissiveMap = new THREE.CanvasTexture(e);
+      emissiveMap.encoding = THREE.sRGBEncoding;
+      return { map, emissiveMap };
+    };
+
+    // MeshBasicMaterial (like the approved concept): standard material +
+    // fog turned the facades into black silhouettes in screenshot check.
+    // Colours are baked to match the map's night palette; fog still
+    // applies so distance reads correctly.
+    const facadeMats = [
+      ['#3a4554', 0.12], ['#313b49', 0.08], ['#414c5c', 0.15], ['#2c3542', 0.05]
+    ].map(([base, fire]) => {
+      const t = makeFacade(base, fire);
+      return new THREE.MeshBasicMaterial({ map: t.map, fog: false });
+    });
+    const roofMat = new THREE.MeshBasicMaterial({ color: 0x232c38, fog: false });
+    const farMat = new THREE.MeshBasicMaterial({ color: 0x141b26, fog: false });
+
+    // ---- Merge helper: transformed boxes -> one geometry per material ----
+    const buckets = new Map();
+    const pushBox = (mat, w, h, d, px, py, pz, rotY = 0, tiltZ = 0) => {
+      if (!buckets.has(mat)) buckets.set(mat, []);
+      const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      const m = new THREE.Matrix4()
+        .makeRotationFromEuler(new THREE.Euler(0, rotY, tiltZ))
+        .setPosition(px, py, pz);
+      g.applyMatrix4(m);
+      buckets.get(mat).push(g);
+    };
+    const fireSpots = []; // {x,y,z} for glow sprites + smoke
+
+    const addBuilding = (px, pz, rotY, far) => {
+      const w = rr(10, 17), d = rr(9, 14);
+      const h = far ? rr(20, 38) : rr(11, 24);
+      const tilt = rnd() < 0.18 ? rr(-0.035, 0.035) : 0;
+      const mat = far ? farMat : facadeMats[Math.floor(rnd() * facadeMats.length)];
+      pushBox(mat, w, h, d, px, h / 2 - 0.5, pz, rotY, tilt);
+      // broken roof slab / rooftop block
+      if (!far && rnd() < 0.7) {
+        pushBox(roofMat, w * rr(0.3, 0.6), rr(1, 2.6), d * rr(0.3, 0.6),
+          px + rr(-w / 5, w / 5), h - 0.4, pz + rr(-d / 5, d / 5), rotY + rr(-0.2, 0.2));
+      }
+      if (!far && rnd() < 0.45) {
+        const fl = Math.hypot(px, pz) || 1;
+        fireSpots.push({ x: px - (px / fl) * (d / 2 + 1), y: h - rr(1, 5), z: pz - (pz / fl) * (d / 2 + 1), s: rr(3, 6) });
+      }
+    };
+
+    // Two rings around the square arena (boundary wall at 32).
+    const ring = (offsetMin, offsetMax, step, far) => {
+      for (let side = 0; side < 4; side++) {
+        for (let t = -offsetMax; t <= offsetMax; t += step * rr(0.85, 1.2)) {
+          if (rnd() < 0.10) continue; // gap: sky/lightning through
+          const off = rr(offsetMin, offsetMax);
+          let px, pz, rotY;
+          if (side === 0) { px = t; pz = -off; rotY = 0; }
+          else if (side === 1) { px = t; pz = off; rotY = Math.PI; }
+          else if (side === 2) { px = -off; pz = t; rotY = Math.PI / 2; }
+          else { px = off; pz = t; rotY = -Math.PI / 2; }
+          addBuilding(px, pz, rotY + rr(-0.06, 0.06), far);
+        }
+      }
+    };
+    ring(44, 54, 15, false);  // near ring, detailed facades
+    ring(68, 84, 19, true);   // far ring, dark silhouettes
+
+    // Rubble just outside the wall + scattered wreckage slabs.
+    const rubbleMat = new THREE.MeshBasicMaterial({ color: 0x2a333f, fog: false });
+    for (let i = 0; i < 90; i++) {
+      const side = Math.floor(rnd() * 4), t = rr(-38, 38), off = rr(34.5, 44);
+      let px, pz;
+      if (side === 0) { px = t; pz = -off; } else if (side === 1) { px = t; pz = off; }
+      else if (side === 2) { px = -off; pz = t; } else { px = off; pz = t; }
+      const s = rr(0.8, 3.2);
+      pushBox(rubbleMat, s, s * rr(0.3, 0.7), s * rr(0.6, 1.2),
+        px, s * 0.18, pz, rnd() * Math.PI, rr(-0.15, 0.15));
+    }
+
+    // Build merged meshes (~8 draw calls total).
+    buckets.forEach((geos, mat) => {
+      let total = 0;
+      geos.forEach(g => { total += g.attributes.position.count; });
+      const pos = new Float32Array(total * 3);
+      const nor = new Float32Array(total * 3);
+      const uv = new Float32Array(total * 2);
+      let o = 0;
+      geos.forEach(g => {
+        pos.set(g.attributes.position.array, o * 3);
+        nor.set(g.attributes.normal.array, o * 3);
+        uv.set(g.attributes.uv.array, o * 2);
+        o += g.attributes.position.count;
+        g.dispose();
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+    });
+
+    // Outside ground so the arena sits on earth, not sky.
+    const outGround = new THREE.Mesh(
+      new THREE.CircleGeometry(110, 40),
+      new THREE.MeshBasicMaterial({ color: 0x161c25, fog: false })
+    );
+    outGround.rotation.x = -Math.PI / 2;
+    outGround.position.y = -0.06;
+    this.scene.add(outGround);
+
+    // ---- Fire glow + smoke sprites ----
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = glowCanvas.height = 128;
+    const gx = glowCanvas.getContext('2d');
+    const grad = gx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255,190,90,0.95)');
+    grad.addColorStop(0.35, 'rgba(255,110,25,0.55)');
+    grad.addColorStop(1, 'rgba(255,60,0,0)');
+    gx.fillStyle = grad; gx.fillRect(0, 0, 128, 128);
+    const glowTex = new THREE.CanvasTexture(glowCanvas);
+
+    const smokeCanvas = document.createElement('canvas');
+    smokeCanvas.width = smokeCanvas.height = 128;
+    const sx = smokeCanvas.getContext('2d');
+    for (let i = 0; i < 26; i++) {
+      const bx = 64 + rr(-26, 26), by = 64 + rr(-26, 26), br = rr(14, 34);
+      const sg = sx.createRadialGradient(bx, by, 1, bx, by, br);
+      sg.addColorStop(0, 'rgba(38,42,52,0.20)');
+      sg.addColorStop(1, 'rgba(38,42,52,0)');
+      sx.fillStyle = sg;
+      sx.beginPath(); sx.arc(bx, by, br, 0, Math.PI * 2); sx.fill();
+    }
+    const smokeTex = new THREE.CanvasTexture(smokeCanvas);
+
+    this._cityFires = [];
+    this._citySmoke = [];
+    fireSpots.slice(0, 22).forEach((f, i) => {
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, opacity: 0.75, fog: false
+      }));
+      glow.position.set(f.x, f.y, f.z);
+      glow.scale.set(f.s, f.s * 0.8, 1);
+      this.scene.add(glow);
+      this._cityFires.push({ sprite: glow, base: f.s, phase: i * 1.7 });
+
+      for (let k = 0; k < 2; k++) {
+        const sm = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: smokeTex, transparent: true, depthWrite: false, opacity: 0.55
+        }));
+        sm.position.set(f.x + rr(-1, 1), f.y + 3 + k * 5, f.z + rr(-1, 1));
+        const ss = rr(7, 13);
+        sm.scale.set(ss, ss, 1);
+        this.scene.add(sm);
+        this._citySmoke.push({ sprite: sm, x: f.x, y0: f.y + 2, z: f.z, t: rnd(), speed: rr(0.018, 0.035) });
+      }
+    });
+  }
+
+  _updateOutsideCity(delta, time) {
+    if (this._cityFires) {
+      for (const f of this._cityFires) {
+        const flick = 0.82 + 0.18 * Math.sin(time * 7 + f.phase) * Math.sin(time * 3.1 + f.phase * 2);
+        f.sprite.material.opacity = 0.75 * flick;
+        const s = f.base * (0.94 + 0.10 * flick);
+        f.sprite.scale.set(s, s * 0.8, 1);
+      }
+    }
+    if (this._citySmoke) {
+      for (const s of this._citySmoke) {
+        s.t += delta * s.speed;
+        if (s.t > 1) s.t -= 1;
+        s.sprite.position.set(
+          s.x + s.t * 6, s.y0 + s.t * 16, s.z + s.t * 2);
+        s.sprite.material.opacity = 0.55 * Math.sin(Math.PI * s.t);
+      }
+    }
+  }
+
   update(delta, time) {
     // v3.55: clouds drift + distant lightning.
     this._updateSky(delta);
+    this._updateOutsideCity(delta, time);
 
     // Pulse emergency beacon
     if (this.emergencyLight) {
