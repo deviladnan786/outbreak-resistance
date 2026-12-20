@@ -973,17 +973,18 @@ class CityEnvironment {
     // v3.71: fewer burning windows in the texture (kuch khidkiyon me aag
     // nahi) so nearly every burning window can carry an animated flame or
     // flickering glow instead of static orange.
-    // v3.72: NO yellow/warm facades or lit windows (Zakariya mana kiya tha);
-    // mostly khidkiyon me aag — fireChance high so khaali windows kam bachen.
+    // v3.72: NO yellow/warm facades or lit windows (Zakariya mana kiya tha).
+    // v3.73: aag kam khidkiyon me (fireChance 0.10-0.16) — baki khidkiyon
+    // me aag nahi; jin me aag hai un par laptein bahar nikalti dikhen.
     const facadeVariants = [
-      ['#6d7f94', 0.60, { cols:5, rows:11 }],
-      ['#707a88', 0.54, { cols:4, rows:9, winW:0.46, winH:0.66, boarded:true }],
-      ['#5f7f88', 0.64, { cols:6, rows:13, winW:0.58, winH:0.5, bands:'h' }],
-      ['#718294', 0.52, { cols:4, rows:8, winW:0.62, winH:0.62, bands:'v' }],
-      ['#5a6d84', 0.62, { cols:7, rows:14, winW:0.5, winH:0.48 }],
-      ['#7d8a99', 0.56, { cols:5, rows:10, winW:0.44, winH:0.72, boarded:true }],
-      ['#687785', 0.66, { cols:6, rows:11, winW:0.66, winH:0.44, bands:'h' }],
-      ['#6e7082', 0.50, { cols:4, rows:12, winW:0.48, winH:0.56, bands:'v' }]
+      ['#6d7f94', 0.13, { cols:5, rows:11 }],
+      ['#707a88', 0.11, { cols:4, rows:9, winW:0.46, winH:0.66, boarded:true }],
+      ['#5f7f88', 0.15, { cols:6, rows:13, winW:0.58, winH:0.5, bands:'h' }],
+      ['#718294', 0.10, { cols:4, rows:8, winW:0.62, winH:0.62, bands:'v' }],
+      ['#5a6d84', 0.14, { cols:7, rows:14, winW:0.5, winH:0.48 }],
+      ['#7d8a99', 0.12, { cols:5, rows:10, winW:0.44, winH:0.72, boarded:true }],
+      ['#687785', 0.16, { cols:6, rows:11, winW:0.66, winH:0.44, bands:'h' }],
+      ['#6e7082', 0.10, { cols:4, rows:12, winW:0.48, winH:0.56, bands:'v' }]
     ].map(([base, fire, style]) => makeFacade(base, fire, style));
     const facadeMats = facadeVariants.map(v =>
       new THREE.MeshBasicMaterial({ map: v.map, fog: false }));
@@ -1160,7 +1161,7 @@ class CityEnvironment {
             const winW = fw.wFrac * w, winH = fw.hFrac * h;
             const c = local(lx, yBottom, d / 2);
             const kr = rnd();
-            const kind = kr < 0.05 ? 'glow' : (kr < 0.52 ? 'small' : 'big');
+            const kind = kr < 0.15 ? 'glow' : (kr < 0.62 ? 'small' : 'big'); // v3.73 kuch hi glow-only
             // v3.72 laptein bahar nikalne ki length vary: thodi / zyada / bahut zyada
             const reach = [0.65, 1.0, 1.45, 2.0][Math.min(3, Math.floor(rnd() * rnd() * 4.6))];
             fireSpots.push({
@@ -1181,14 +1182,14 @@ class CityEnvironment {
       } else if (variant.fireWindows.length) {
         // Far ring: flickering glow on a burning window so distant orange
         // windows also move instead of sitting static.
-        const farPool = variant.fireWindows.slice().sort(() => rnd() - 0.5).slice(0, 4);
+        const farPool = variant.fireWindows.slice().sort(() => rnd() - 0.5).slice(0, 3);
         for (const fw of farPool) {
           const lx = (fw.u - 0.5) * w;
           const yBottom = h - 0.5 - (fw.vTop + fw.hFrac) * h;
           const c = local(lx, yBottom, d / 2);
           fireSpots.push({
             x: c.x, y: yBottom, z: c.z, winW: fw.wFrac * w, winH: fw.hFrac * h,
-            rotY, kind: rnd() < 0.5 ? 'small' : 'glow', reach: rr(0.8, 1.6),
+            rotY, kind: rnd() < 0.7 ? 'small' : 'glow', reach: rr(0.8, 1.6),
             nx: sinR, nz: cosR, tx: cosR, tz: -sinR, smoke: false
           });
         }
