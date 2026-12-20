@@ -42,10 +42,11 @@ class SoundEngine {
     this._voiceIdx = {}; // anti-repeat rotation per set+state
     // v3.22 — home-screen theme music (synthesized, no audio file).
     this._menuMusic = null;
-    // v3.44 — adaptive in-game music (licensed, see AUDIO_CREDITS.txt).
-    this._music = null; // {tracks:{tension|battle|boss:{src,gain}}, state, since}
+    this._music = null;
     this._musicBuffers = {};
+    this._musicRaw = {}; // name -> Promise<ArrayBuffer> (fetched pre-gesture)
     this._menuMusicEnabled = true;
+    this.preloadMusic();
     this.initOnInteraction();
   }
 
@@ -71,6 +72,7 @@ class SoundEngine {
     this.masterGain.connect(comp);
     comp.connect(this.ctx.destination);
     this.loadSamples();
+    this._decodeMusic();
     return this.ctx;
   }
 
@@ -145,54 +147,118 @@ class SoundEngine {
   // while boss alive, stops on boss death -> battle/tension per
   // zombies.js v3.46 logic), loaded lazily at match start.
   // ================================================================
+  // v3.53 — MUSIC PRELOAD: fetch the 3 loops at page load (no gesture
+  // needed for fetch), decode as soon as a context exists (menu START
+  // click). Before this, startGameMusic fetched+decoded ~2 MB at match
+  // start: the 2.5s fade ramp ran while the files were still
+  // downloading, so the track entered at FULL volume seconds later
+  // (sudden start on laptop + mobile), and if zombies were already
+  // near, battle was the first music heard instead of tension.
+  preloadMusic() {
+    const files = { tension: 'assets/audio/music_tension.mp3', battle: 'assets/audio/music_battle.mp3', boss: 'assets/audio/music_boss.mp3' };
+    this._musicFiles = files;
+    for (const [name, url] of Object.entries(files)) {
+      if (this._musicRaw[name]) continue;
+      const attempt = (n) => fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+        .catch(err => { if (n < 4) return new Promise(res => setTimeout(res, 1500 * n)).then(() => attempt(n + 1)); throw err; });
+      this._musicRaw[name] = attempt(1);
+      this._musicRaw[name].catch(() => {}); // decoded later; avoid unhandled rejection
+    }
+  }
+  _decodeMusic() {
+    if (!this.ctx) return;
+    for (const name of Object.keys(this._musicFiles || {})) {
+      if (this._musicBuffers[name] || !this._musicRaw[name]) continue;
+      this._musicRaw[name]
+        .then(buf => this.ctx.decodeAudioData(buf.slice(0)))
+        .then(audioBuf => { this._musicBuffers[name] = audioBuf; })
+        .catch(() => {});
+    }
+  }
+  // v3.53 — THE fade-in, used by EVERY music start path (first unlock,
+  // refresh, match start, restart): gain starts at 0 and ramps to the
+  // low background level over 3s, beginning when the first track
+  // actually starts sounding — never at fetch time, never bypassed.
+  _fadeMusicIn() {
+    const m = this._music; if (!m || !m.master || !this.ctx || m.fadeStarted) return;
+    m.fadeStarted = true;
+    const now = this.ctx.currentTime;
+    const target = this.enabled ? 0.22 : 0;
+    m.master.gain.cancelScheduledValues(now);
+    m.master.gain.setValueAtTime(0, now);
+    m.master.gain.linearRampToValueAtTime(target, now + 3.0);
+    m.fadeDoneAt = now + 3.0;
+    // A combat state requested during the fade applies only after it,
+    // as a smooth crossfade — tension always fades in first.
+    if (m.pendingState && m.pendingState !== 'tension') {
+      const st = m.pendingState; m.pendingState = null;
+      setTimeout(() => { if (this._music === m) this.setMusicState(st, true); }, 3100);
+    }
+  }
   startGameMusic() {
     if (!this.ctx) this.ensureContext();
     if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
-    if (!this.ctx || this._music) { if (this._music) this.setMusicState('tension', true); return; }
-    const files = { tension: 'assets/audio/music_tension.mp3', battle: 'assets/audio/music_battle.mp3', boss: 'assets/audio/music_boss.mp3' };
-    this._music = { tracks: {}, state: 'tension', since: 0, master: null };
+    if (!this.ctx) return;
+    if (this._music) { // restart path: same fade rules, no sudden jump
+      if (!this._music.fadeStarted) this._fadeMusicIn();
+      this.setMusicState('tension', true);
+      return;
+    }
+    this.preloadMusic(); this._decodeMusic();
+    this._music = { tracks: {}, state: 'tension', since: 0, master: null, fadeStarted: false, fadeDoneAt: 0, pendingState: null };
+    const m = this._music;
     const master = this.ctx.createGain();
-    // v3.52: fade IN smoothly over ~2.5s (no sudden start).
-    master.gain.setValueAtTime(0, this.ctx.currentTime);
-    master.gain.linearRampToValueAtTime(this.enabled ? 0.22 : 0, this.ctx.currentTime + 2.5);
+    master.gain.setValueAtTime(0, this.ctx.currentTime); // silent until _fadeMusicIn
     master.connect(this.masterGain);
-    this._music.master = master;
-    for (const [name, url] of Object.entries(files)) {
+    m.master = master;
+    for (const name of Object.keys(this._musicFiles)) {
       const start = (buf) => {
-        if (!this._music) return;
+        if (this._music !== m || m.tracks[name]) return;
         const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(name === this._music.state ? 1 : 0, this.ctx.currentTime);
+        g.gain.setValueAtTime(name === m.state ? 1 : 0, this.ctx.currentTime);
         src.connect(g); g.connect(master); src.start();
-        this._music.tracks[name] = { src, gain: g };
+        m.tracks[name] = { src, gain: g };
+        // Fade begins when tension (the normal state) first sounds.
+        // If tension somehow fails but another track lands, fade that
+        // in instead of staying silent — still from gain 0.
+        if (name === 'tension') this._fadeMusicIn();
+        else if (!m.fadeStarted && !this._musicBuffers.tension) {
+          setTimeout(() => { if (this._music === m && !m.tracks.tension) this._fadeMusicIn(); }, 4000);
+        }
       };
       if (this._musicBuffers[name]) start(this._musicBuffers[name]);
-      else {
-        // v3.52: retry music fetch/decode up to 4x (mobile network stalls
-        // silently killed music before).
-        const attempt = (n) => fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-          .then(b => this.ctx.decodeAudioData(b))
-          .then(buf => { this._musicBuffers[name] = buf; start(buf); })
-          .catch(() => { if (n < 4 && this._music) setTimeout(() => attempt(n + 1), 1500 * n); });
-        attempt(1);
+      else if (this._musicRaw[name]) {
+        this._musicRaw[name]
+          .then(buf => this.ctx.decodeAudioData(buf.slice(0)))
+          .then(audioBuf => { this._musicBuffers[name] = audioBuf; start(audioBuf); })
+          .catch(() => { delete this._musicRaw[name]; this.preloadMusic(); });
       }
     }
   }
   setMusicState(state, force) {
     const m = this._music; if (!m || !this.ctx) return;
     const now = this.ctx.currentTime;
+    // v3.53: before/during the fade-in, queue combat states — tension
+    // fades in first, then a smooth crossfade. Never sudden.
+    if (!m.fadeStarted || now < m.fadeDoneAt) {
+      if (state !== 'tension') m.pendingState = state;
+      return;
+    }
     if (!force && state === m.state) return;
     if (!force && now - m.since < 10) return; // v3.45 min hold 10s: no flip-flop
     m.state = state; m.since = now;
     for (const [name, t] of Object.entries(m.tracks)) {
       t.gain.gain.cancelScheduledValues(now);
-      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, force ? 0.35 : 1.2); // v3.46 forced (wave clear/boss death) ~1s, normal ~3.5s
+      t.gain.gain.setTargetAtTime(name === state ? 1 : 0, now, force ? 0.35 : 1.2); // smooth crossfade, never a cut
     }
-    if (m.master) m.master.gain.setTargetAtTime(this.enabled ? 0.22 : 0, now, 0.3);
+    // NOTE: master gain is NOT touched here — v3.52 set it straight to
+    // 0.22, which could jump volume mid-fade (sudden start).
   }
   duckMusic() {
     const m = this._music; if (!m || !m.master || !this.ctx) return;
     const now = this.ctx.currentTime, base = this.enabled ? 0.22 : 0;
+    if (!m.fadeStarted || now < m.fadeDoneAt) return; // never fight the fade-in ramp
     m.master.gain.cancelScheduledValues(now);
     m.master.gain.setTargetAtTime(base * 0.75, now, 0.03); // v3.45 gentler duck
     m.master.gain.setTargetAtTime(base, now + 0.25, 0.35);
@@ -200,7 +266,7 @@ class SoundEngine {
   stopGameMusic() {
     const m = this._music; if (!m) return; this._music = null;
     if (!this.ctx) return; const now = this.ctx.currentTime;
-    if (m.master) m.master.gain.setTargetAtTime(0, now, 0.4);
+    if (m.master) { m.master.gain.cancelScheduledValues(now); m.master.gain.setTargetAtTime(0, now, 0.4); }
     setTimeout(() => { for (const t of Object.values(m.tracks)) { try { t.src.stop(); t.src.disconnect(); t.gain.disconnect(); } catch (_) {} } if (m.master) m.master.disconnect(); }, 1600);
   }
 
@@ -223,7 +289,8 @@ class SoundEngine {
     if (!this.ctx || this._menuMusic || !this._menuMusicEnabled) return;
     const ctx = this.ctx;
     const musicGain = ctx.createGain();
-    musicGain.gain.setValueAtTime(this.enabled ? 0.12 : 0, ctx.currentTime);
+    musicGain.gain.setValueAtTime(0, ctx.currentTime);
+    musicGain.gain.linearRampToValueAtTime(this.enabled ? 0.12 : 0, ctx.currentTime + 2.5); // v3.53 fade-in, no sudden start
     musicGain.connect(this.masterGain);
     // Feedback delay for the melody — space and haunt.
     const delay = ctx.createDelay(1.0);
@@ -236,7 +303,7 @@ class SoundEngine {
     delay.connect(wet); wet.connect(musicGain);
     this._menuMusic = {
       gain: musicGain, delay, fb, wet,
-      timer: null, step: 0, nextTime: ctx.currentTime + 0.1, padNodes: []
+      timer: null, step: 0, nextTime: ctx.currentTime + 0.1, padNodes: [], fadeDoneAt: ctx.currentTime + 2.5
     };
     this._menuMusic.timer = setInterval(() => this._menuMusicTick(), 200);
     console.log('[Audio] Menu theme started.');
@@ -248,7 +315,7 @@ class SoundEngine {
     const ctx = this.ctx;
     // Respect the mute toggle live (the settings checkbox assigns
     // soundEngine.enabled directly).
-    m.gain.gain.setTargetAtTime(this.enabled ? 0.12 : 0, ctx.currentTime, 0.1);
+    if (!m.fadeDoneAt || ctx.currentTime >= m.fadeDoneAt) m.gain.gain.setTargetAtTime(this.enabled ? 0.12 : 0, ctx.currentTime, 0.1); // v3.53: don't override fade-in
     // If the tab was throttled, skip missed steps instead of bursting.
     if (m.nextTime < ctx.currentTime - 0.1) m.nextTime = ctx.currentTime + 0.1;
     // Schedule ahead so the loop never gaps.
@@ -330,9 +397,9 @@ class SoundEngine {
     const m = this._menuMusic;
     if (!m) return;
     this._menuMusic = null;
-    // v3.44 — adaptive in-game music (licensed, see AUDIO_CREDITS.txt).
-    this._music = null; // {tracks:{tension|battle|boss:{src,gain}}, state, since}
-    this._musicBuffers = {};
+    // v3.53: stray copy-paste removed — this used to null _music and
+    // _musicBuffers, wiping preloaded music if called after
+    // startGameMusic (unlock path) and forcing a late re-fetch.
     if (m.timer) clearInterval(m.timer);
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

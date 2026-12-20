@@ -278,7 +278,8 @@ class OutbreakGame {
     const minViableLoaded = () => {
       const zm = this.zombieManager;
       const leonOk = !!(this.player && this.player.isSurvivorLoaded);
-      const zombieOk = !!(zm && zm.templates && Object.keys(zm.templates).length >= 1);
+      const zombieOk = !!(zm && zm.templates && Object.keys(zm.templates).length >= 1 &&
+        zm.wave1TexturesReady && zm.wave1TexturesReady());
       const clipsOk = !!(this.player && this.player.actions &&
         (this.player.actions['runFwd'] || this.player.actions['rifleRun']) &&
         this.player.actions['idleAiming']);
@@ -287,7 +288,8 @@ class OutbreakGame {
     const coreAssetsLoaded = () => {
       const zm = this.zombieManager;
       return !!(this.player && this.player.isSurvivorLoaded) &&
-        !!(zm && zm.templates && Object.keys(zm.templates).length >= 1);
+        !!(zm && zm.templates && Object.keys(zm.templates).length >= 1 &&
+        zm.wave1TexturesReady && zm.wave1TexturesReady());
     };
     // v3.35 — connection-issue retry state: the loading screen stays up,
     // the ring/bar freeze, and RETRY reloads the page for a fresh attempt
@@ -328,7 +330,12 @@ class OutbreakGame {
     };
     const allLoaded = () => {
       const zm = this.zombieManager;
-      return !!(zm && zm.loaded && (!this.player || this.player.isSurvivorLoaded));
+      // v3.53: textures are part of the gate — match starts only when
+      // Leon's textures AND wave-1 zombie textures are actually in
+      // (grey zombie / orange Leon can no longer spawn).
+      const leonTexOk = !this.player || !this.player.leonTexPending || !this.player.leonTexPending();
+      return !!(zm && zm.loaded && zm.wave1TexturesReady && zm.wave1TexturesReady() &&
+        (!this.player || this.player.isSurvivorLoaded) && leonTexOk);
     };
     // v3.20 SMOOTH LOADER: drive the displayed % on requestAnimationFrame
     // (the bar only repaints on rAF anyway) with faster easing (0.25) plus
@@ -940,15 +947,27 @@ class OutbreakGame {
       const btns = document.querySelectorAll(`#touch-buttons [data-action="${action}"]`);
       btns.forEach((btn) => {
         const pointers = new Set();
+        // v3.53 STUCK-FIRE FIX: one finger fires BOTH pointerdown and
+        // touchstart, so press() ran twice (fireHeld=2) but up() ran
+        // once — the count leaked and firing continued seconds after
+        // release. down() now fires only on the FIRST id, up() only
+        // when the LAST id leaves, whatever ids the browser gave us.
         const press = (id) => {
           if (pointers.has(id)) return;
+          const first = pointers.size === 0;
           pointers.add(id);
           btn.classList.add('active');
-          down();
+          if (first) down();
         };
         const release = (id) => {
           if (!pointers.delete(id)) return;
           if (pointers.size === 0) { btn.classList.remove('active'); if (up) up(); }
+        };
+        const releaseAll = () => {
+          if (pointers.size === 0) return;
+          pointers.clear();
+          btn.classList.remove('active');
+          if (up) up();
         };
         // v3.52 PUBG drag-aim: RIGHT fire button hold+drag rotates
         // camera/aim while firing continues; left fire is plain hold.
@@ -996,6 +1015,15 @@ class OutbreakGame {
         btn.addEventListener('touchend', (e) => { e.preventDefault(); for (const t of e.changedTouches) release('t' + t.identifier); }, { passive: false });
         btn.addEventListener('touchcancel', (e) => { for (const t of e.changedTouches) release('t' + t.identifier); });
         btn.addEventListener('contextmenu', (e) => e.preventDefault());
+        // v3.53: release can land off-button (drag-aim slide-off,
+        // capture lost, app switch) — window-level ends + blur clear
+        // held state immediately. Release = band, turant.
+        window.addEventListener('pointerup', (e) => release(e.pointerId));
+        window.addEventListener('pointercancel', (e) => release(e.pointerId));
+        window.addEventListener('touchend', (e) => { for (const t of e.changedTouches) release('t' + t.identifier); }, { passive: true });
+        window.addEventListener('touchcancel', (e) => { for (const t of e.changedTouches) release('t' + t.identifier); }, { passive: true });
+        window.addEventListener('blur', releaseAll);
+        document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
       });
     };
     // v3.52: fire held-count across BOTH fire buttons; releasing one

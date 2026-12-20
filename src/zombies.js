@@ -1232,6 +1232,10 @@ class ZombieManager {
     // whether the match can start.
     this._settledItems = new Set();
     this._warmedTypes = new Set();
+    // v3.53 texture preload/cache: shared by url, spawn gated on ready
+    this._texCache = new Map();   // url -> Promise<THREE.Texture>
+    this._texLoadedUrls = new Set();
+    this._texReadyTypes = new Set();
     this._warmQueue = [];
     this._warmPending = [];
     this._warmTick = 0;
@@ -1244,6 +1248,7 @@ class ZombieManager {
   beginWave1Load() {
     if (this._wave1Started) return;
     this._wave1Started = true;
+    this._preloadTextures(WAVE1_TYPES); // textures first, before FBX flood
     this._loadSet(WAVE1_TYPES, WAVE1_CLIPS, () => {
       // Bone filter first (it needs the templates), then pre-warm the
       // wave-1 types, THEN flip loaded — spawnOne requires warmed types.
@@ -1257,6 +1262,7 @@ class ZombieManager {
   beginDeferredLoad() {
     if (this._deferredStarted) return;
     this._deferredStarted = true;
+    this._preloadTextures(DEFERRED_TYPES);
     this._loadSet(DEFERRED_TYPES, [...DEFERRED_CLIPS], () => {
       this.deferredLoaded = true;
       console.log('[Zombies] Deferred characters + clips loaded (FBX runtime).');
@@ -1271,13 +1277,25 @@ class ZombieManager {
   // part of the match-start load, so START must not wait for them).
   // v3.35: counts SETTLED items (loaded or failed), not just successes —
   // see the _settledItems note in the constructor.
+  _texUrlsFor(typeKeys) {
+    const urls = new Set();
+    for (const k of typeKeys) for (const sp of Object.values(ZOMBIE_TEX[k] || {})) {
+      if (sp.map) urls.add(sp.map);
+      if (sp.normalMap) urls.add(sp.normalMap);
+    }
+    return [...urls];
+  }
+  wave1TexturesReady() {
+    return WAVE1_TYPES.every((k) => this._texReadyTypes.has(k));
+  }
   wave1Total() {
-    return WAVE1_TYPES.length + WAVE1_CLIPS.length;
+    return WAVE1_TYPES.length + WAVE1_CLIPS.length + this._texUrlsFor(WAVE1_TYPES).length;
   }
   wave1LoadedCount() {
     let n = 0;
     for (const k of WAVE1_TYPES) if (this._settledItems.has('t:' + k)) n++;
     for (const c of WAVE1_CLIPS) if (this._settledItems.has('c:' + c)) n++;
+    for (const u of this._texUrlsFor(WAVE1_TYPES)) if (this._texLoadedUrls.has(u)) n++;
     return n;
   }
 
@@ -1290,6 +1308,7 @@ class ZombieManager {
     // v3.35: settled (loaded or failed) items leave the pending list —
     // a failed item must not sit in the label forever as if it were
     // still loading.
+    for (const u of this._texUrlsFor(WAVE1_TYPES)) if (!this._texLoadedUrls.has(u)) out.push('texture ' + u.replace('.webp', ''));
     for (const k of WAVE1_TYPES) if (!this._settledItems.has('t:' + k)) out.push('zombie ' + k);
     for (const c of WAVE1_CLIPS) if (!this._settledItems.has('c:' + c)) out.push('clip ' + c);
     return out;
@@ -1304,7 +1323,8 @@ class ZombieManager {
       const deferred = DEFERRED_TYPES.includes(key);
       return deferred ? this.deferredLoaded : this.loaded;
     }
-    return this._warmedTypes.has(key);
+    // v3.53: never spawn a type whose textures are not in (grey zombie)
+    return this._warmedTypes.has(key) && this._texReadyTypes.has(key);
   }
 
   // Queue deferred types for warm-up, one per ~0.75s during wave 1.
@@ -1321,51 +1341,75 @@ class ZombieManager {
   // FLIP: THREE.TextureLoader defaults flipY=true; the embedded FBX
   // textures rendered correctly as-is. If a zombie renders with a
   // flipped/scrambled skin, set tex.flipY = false here and re-verify.
+  // v3.53 — SHARED TEXTURE CACHE + PRELOAD. Root cause of the grey
+  // zombie: ~35 FBX/clip/texture loads flooded the connection at once,
+  // a texture timed out/failed, the template still counted as
+  // "settled", the match started and grey-fallback zombies spawned —
+  // and the 8s retry only healed the TEMPLATE while spawned clones
+  // have cloned materials, so grey zombies stayed grey until refresh.
+  // Now: textures preload FIRST (before the FBX flood), one shared
+  // promise per url (stable url, browser-cacheable — no ?v= bust),
+  // image fully decoded before assign, retries with backoff, and
+  // onDone/spawn are gated on every texture actually being in.
+  _loadTextureShared(file) {
+    if (this._texCache.has(file)) return this._texCache.get(file);
+    const url = 'assets/zombies/fbx/tex/' + file;
+    const attempt = (n) => new Promise((resolve, reject) => {
+      const img = new Image();
+      const timer = setTimeout(() => { img.src = ''; reject(new Error('texture timeout ' + url)); }, 20000);
+      img.onload = () => {
+        clearTimeout(timer);
+        const done = () => {
+          const tex = new THREE.Texture(img);
+          tex.needsUpdate = true;
+          this._texLoadedUrls.add(file);
+          resolve(tex);
+        };
+        if (img.decode) img.decode().then(done).catch(done); else done();
+      };
+      img.onerror = () => { clearTimeout(timer); reject(new Error('texture load failed ' + url)); };
+      img.src = n > 1 ? url + '?r=' + n + '_' + Date.now() : url;
+    }).catch((err) => {
+      if (n >= 8) throw err;
+      console.warn('[Zombies] Texture ' + file + ' attempt ' + n + ' failed, retrying…');
+      return new Promise((res) => setTimeout(res, Math.min(8000, 1000 * n))).then(() => attempt(n + 1));
+    });
+    const promise = attempt(1);
+    this._texCache.set(file, promise);
+    return promise;
+  }
+  _preloadTextures(typeKeys) {
+    for (const u of this._texUrlsFor(typeKeys)) this._loadTextureShared(u).catch(() => {});
+  }
   _assignZombieTextures(key, fbxObj, onDone) {
     const spec = ZOMBIE_TEX[key] || {};
-    const urls = new Set();
-    for (const s of Object.values(spec)) {
-      if (s.map) urls.add(s.map);
-      if (s.normalMap) urls.add(s.normalMap);
-    }
-    if (urls.size === 0) { onDone(); return; }
-    const texLoader = new THREE.TextureLoader();
-    const loaded = {};
-    let remaining = urls.size;
-    const finish = () => {
-      fbxObj.traverse((o) => {
-        if (o.isMesh && o.material) {
-          const mats = Array.isArray(o.material) ? o.material : [o.material];
-          for (const m of mats) {
-            const s = spec[m.name];
-            if (!s) continue;
-            if (s.map && loaded[s.map]) { loaded[s.map].encoding = THREE.sRGBEncoding; m.map = loaded[s.map]; if (m.color) m.color.setHex(0xffffff); }
-            else if (s.map && m.color) m.color.setHex(0x5a5f52); // v3.52 fallback: grey-green, never white
-            if (s.normalMap && loaded[s.normalMap]) m.normalMap = loaded[s.normalMap];
-            m.needsUpdate = true;
+    const urls = this._texUrlsFor([key]);
+    if (urls.length === 0) { this._texReadyTypes.add(key); onDone(); return; }
+    Promise.all(urls.map((u) => this._loadTextureShared(u).then((tex) => [u, tex])))
+      .then((pairs) => {
+        const loaded = Object.fromEntries(pairs);
+        fbxObj.traverse((o) => {
+          if (o.isMesh && o.material) {
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of mats) {
+              const sp = spec[m.name];
+              if (!sp) continue;
+              if (sp.map && loaded[sp.map]) { loaded[sp.map].encoding = THREE.sRGBEncoding; m.map = loaded[sp.map]; if (m.color) m.color.setHex(0xffffff); }
+              if (sp.normalMap && loaded[sp.normalMap]) m.normalMap = loaded[sp.normalMap];
+              m.needsUpdate = true;
+            }
           }
-        }
+        });
+        this._texReadyTypes.add(key);
+        onDone();
+      })
+      .catch((err) => {
+        // Never settle grey: keep retrying during loading; the loading
+        // gate waits (90s failsafe shows connection-issue retry).
+        console.error('[Zombies] Textures for ' + key + ' not in yet, retrying:', err);
+        for (const u of urls) { this._texCache.delete(u); this._texLoadedUrls.delete(u); }
+        setTimeout(() => this._assignZombieTextures(key, fbxObj, onDone), 5000);
       });
-      onDone();
-    };
-    for (const u of urls) {
-      // v3.35: watchdog — a stalled texture must time out (then the
-      // template finishes without it) instead of deadlocking the whole
-      // template load, which would freeze the % forever.
-      loadWithTimeout(texLoader, 'assets/zombies/fbx/tex/' + u + '?v=352', (tex) => {
-        loaded[u] = tex;
-        if (--remaining === 0) finish();
-      }, (err) => {
-        console.error('[Zombies] Failed to load texture', u, err);
-        // v3.52: keep retrying missing zombie textures every 8s until
-        // they land (white zombie heals mid-match, no refresh needed).
-        const retry = () => loadWithTimeout(texLoader, 'assets/zombies/fbx/tex/' + u + '?v=352&r=' + Date.now(), (tex2) => {
-          loaded[u] = tex2; finish();
-        }, () => setTimeout(retry, 8000), { timeoutMs: 15000, retries: 1 });
-        setTimeout(retry, 8000);
-        if (--remaining === 0) finish();
-      }, { timeoutMs: 15000, retries: 2 });
-    }
   }
 
   // v3.22 — generic loader for one set (wave-1 or deferred). onDone runs
@@ -1593,7 +1637,7 @@ class ZombieManager {
   spawnOne(typeKey) {
     // v3.22: never spawn a type that isn't loaded AND warmed (a
     // deferred type still downloading/warming stays queued).
-    if (!this.templates[typeKey] || !this._warmedTypes.has(typeKey)) return;
+    if (!this.templates[typeKey] || !this._warmedTypes.has(typeKey) || !this._texReadyTypes.has(typeKey)) return; // v3.53 texture gate
     // Spawn 12-17m from the player so they are visible immediately, clamped to the arena
     const angle = Math.random() * Math.PI * 2;
     const dist = 12 + Math.random() * 5;

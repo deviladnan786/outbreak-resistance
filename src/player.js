@@ -1006,7 +1006,7 @@ class PlayerOperator {
     // Leon permanently orange. (Leon materials/colours are NOT changed
     // here — diagnosis proved they are correct as-is.)
     const LEON_TEX = [
-      { key: 'diffuse', url: 'assets/leon_diffuse.webp?v=352', assign: (tex) => {
+      { key: 'diffuse', url: 'assets/leon_diffuse.webp', assign: (tex) => {
         // v3.29 sRGB FIX: the old line `if (diffMap.colorSpace !== undefined)
         // diffMap.colorSpace = THREE.SRGBColorSpace` is dead code in r128
         // (Texture has no colorSpace until r152) — the diffuse was sampled
