@@ -2003,7 +2003,7 @@ class ZombieManager {
     if (typeKey === 'parasite' && !this._parasiteIntroduced) {
       this._parasiteIntroduced = true;
       if (this.game && this.game.showThreatBanner) {
-        this.game.showThreatBanner('PARASITE', 'FAST HOSTILE INBOUND');
+        this.game.showThreatBanner('SPRINTER', 'EXTREME SPEED — KEEP YOUR DISTANCE') // v3.80 asal plan naam;
       }
       if (window.soundEngine && window.soundEngine.playParasiteWarning) {
         window.soundEngine.playParasiteWarning();

@@ -1477,13 +1477,13 @@ class OutbreakGame {
     if (!banner) return;
     const nameEl = document.getElementById('threat-banner-name');
     const subEl = document.getElementById('threat-banner-sub');
-    if (nameEl) nameEl.textContent = name || 'PARASITE';
-    if (subEl) subEl.textContent = sub || 'FAST HOSTILE INBOUND';
+    if (nameEl) nameEl.textContent = name || 'SPRINTER';
+    if (subEl) subEl.textContent = sub || 'EXTREME SPEED — KEEP YOUR DISTANCE';
     banner.classList.remove('show');
     void banner.offsetWidth; // animation restart
     banner.classList.add('show');
     clearTimeout(this._threatBannerTimer);
-    this._threatBannerTimer = setTimeout(() => banner.classList.remove('show'), 3400);
+    this._threatBannerTimer = setTimeout(() => banner.classList.remove('show'), 5000) // v3.80: 5s padhne layak;
   }
 
   notify(text) {
