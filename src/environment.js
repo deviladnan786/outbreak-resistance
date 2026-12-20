@@ -68,10 +68,10 @@ class CityEnvironment {
     this.scene.add(moonLight);
 
     // Street Lamps with warm sodium amber glows
-    this.createStreetLamp(-14, 0, -10, 0xffaa33);
-    this.createStreetLamp(14, 0, -10, 0xffaa33);
-    this.createStreetLamp(-14, 0, 14, 0xffaa33);
-    this.createStreetLamp(14, 0, 14, 0xffaa33);
+    this.createStreetLamp(-14, 0, -10, 0xdfe9ff);
+    this.createStreetLamp(14, 0, -10, 0xdfe9ff);
+    this.createStreetLamp(-14, 0, 14, 0xdfe9ff, true); // v3.74 ek lamp blink
+    this.createStreetLamp(14, 0, 14, 0xdfe9ff);
 
     // Emergency Flashing Red/Cyan beacon
     this.emergencyLight = new THREE.PointLight(0xff0044, 1.8, 18);
@@ -79,7 +79,7 @@ class CityEnvironment {
     this.scene.add(this.emergencyLight);
   }
 
-  createStreetLamp(x, y, z, color) {
+  createStreetLamp(x, y, z, color, blink = false) {
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
@@ -115,6 +115,7 @@ class CityEnvironment {
     group.add(pointLight);
 
     this.scene.add(group);
+    (this._insideLamps = this._insideLamps || []).push({ light: pointLight, bulbMat, blink, phase: Math.random() * 10 });
 
     // Add pole to obstacles (cylinder radius 0.16m -> collision box 0.35m)
     this.obstacles.push({
@@ -181,6 +182,26 @@ class CityEnvironment {
       ctx.moveTo(gx, 705);
       ctx.lineTo(gx, 775);
       ctx.stroke();
+    }
+
+    // v3.74 andar apocalypse: jale nishan, daraarein, malba ke daag
+    for (let i = 0; i < 46; i++) {
+      const gx = Math.random() * 1024, gy = Math.random() * 1024, gr = 24 + Math.random() * 90;
+      const grad = ctx.createRadialGradient(gx, gy, 2, gx, gy, gr);
+      grad.addColorStop(0, 'rgba(4,4,6,0.85)'); grad.addColorStop(1, 'rgba(4,4,6,0)');
+      ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(gx, gy, gr, 0, 7); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 60; i++) {
+      let cx = Math.random() * 1024, cy = Math.random() * 1024;
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      for (let k = 0; k < 5; k++) { cx += (Math.random() - 0.5) * 90; cy += (Math.random() - 0.5) * 90; ctx.lineTo(cx, cy); }
+      ctx.stroke();
+    }
+    for (let i = 0; i < 800; i++) {
+      const v = 30 + Math.floor(Math.random() * 60);
+      ctx.fillStyle = `rgba(${v},${v},${v + 6},0.35)`;
+      ctx.fillRect(Math.random() * 1024, Math.random() * 1024, 2 + Math.random() * 5, 2 + Math.random() * 4);
     }
 
     const groundTexture = new THREE.CanvasTexture(canvas);
@@ -365,35 +386,121 @@ class CityEnvironment {
   }
 
   initDecorations() {
-    // Perimeter Quarantine Walls
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x151b22, roughness: 0.9 });
+    // v3.74 — TOOTE HUE GATES + ANDAR APOCALYPSE DRESSING.
+    // Boundary wall me har taraf ek toota hua gate (6m chauda): zombie
+    // bahar andheri gali se CHAL KE andar aata hai, pop-in nahi. Player
+    // gate se bahar nahi ja sakta — gap par invisible player-only wall.
+    // Sab procedural, koi nayi download nahi.
+    const wc = document.createElement('canvas'); wc.width = 512; wc.height = 128;
+    const wx2 = wc.getContext('2d');
+    wx2.fillStyle = '#39434f'; wx2.fillRect(0, 0, 512, 128);
+    for (let i = 0; i < 2600; i++) { const v = 42 + Math.random() * 40;
+      wx2.fillStyle = `rgba(${v},${v + 6},${v + 14},0.5)`;
+      wx2.fillRect(Math.random() * 512, Math.random() * 128, 3, 3); }
+    wx2.fillStyle = 'rgba(12,15,20,0.85)';
+    for (let x = 0; x <= 512; x += 128) wx2.fillRect(x, 0, 3, 128); // panel seams
+    wx2.fillRect(0, 62, 512, 3);
+    for (let i = 0; i < 26; i++) { // grime streaks + cracks
+      const gx = Math.random() * 512;
+      const gr = wx2.createLinearGradient(gx, 0, gx, 128);
+      gr.addColorStop(0, 'rgba(8,10,13,0.55)'); gr.addColorStop(1, 'rgba(8,10,13,0)');
+      wx2.fillStyle = gr; wx2.fillRect(gx, 0, 5 + Math.random() * 14, 128);
+    }
+    wx2.fillStyle = 'rgba(150,40,30,0.5)'; wx2.fillRect(0, 96, 512, 10); // faded red band
+    const wallTex = new THREE.CanvasTexture(wc);
+    wallTex.wrapS = THREE.RepeatWrapping; wallTex.repeat.set(3, 1);
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.92 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x11161e, roughness: 0.95 });
+    const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x2e3641, roughness: 0.95 });
     const wallThickness = 1.5;
     const wallHeight = 5.0;
     const boundary = 32;
-
-    const walls = [
-      { x: 0, z: -boundary, w: boundary * 2, d: wallThickness },
-      { x: 0, z: boundary, w: boundary * 2, d: wallThickness },
-      { x: -boundary, z: 0, w: wallThickness, d: boundary * 2 },
-      { x: boundary, z: 0, w: wallThickness, d: boundary * 2 }
+    const gapHalf = 3.0;
+    this.gates = [];
+    // gate: gap centre (gx,gz), inward direction (ix,iz)
+    const gateDefs = [
+      { gx: -14, gz: -boundary, ix: 0, iz: 1 },   // north
+      { gx: 14, gz: boundary, ix: 0, iz: -1 },    // south
+      { gx: -boundary, gz: 14, ix: 1, iz: 0 },    // west
+      { gx: boundary, gz: -14, ix: -1, iz: 0 }    // east
     ];
+    const addBox = (mat, w, h, d, x, y, z, rotY = 0, rotZ = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z); m.rotation.y = rotY; m.rotation.z = rotZ;
+      m.castShadow = true; m.receiveShadow = true;
+      this.scene.add(m); return m;
+    };
+    for (const g of gateDefs) {
+      const horiz = g.iz !== 0; // wall runs along X (north/south)
+      const c = horiz ? g.gx : g.gz; // gap centre along wall axis
+      const fixed = horiz ? g.gz : g.gx;
+      // wall segments either side of the breach
+      for (const [a, b] of [[-boundary - 0.75, c - gapHalf], [c + gapHalf, boundary + 0.75]]) {
+        const len = b - a, mid = (a + b) / 2;
+        if (horiz) addBox(wallMat, len, wallHeight, wallThickness, mid, wallHeight / 2, fixed);
+        else addBox(wallMat, wallThickness, wallHeight, len, fixed, wallHeight / 2, mid);
+        this.obstacles.push(horiz
+          ? { x: mid, z: fixed, width: len, depth: wallThickness, height: wallHeight, isVaultable: false }
+          : { x: fixed, z: mid, width: wallThickness, depth: len, height: wallHeight, isVaultable: false });
+      }
+      // jagged broken teeth at breach edges (descending heights)
+      for (const side of [-1, 1]) {
+        const heights = [3.7, 2.5, 1.3];
+        heights.forEach((h, i) => {
+          const along = c + side * (gapHalf - 0.28 - i * 0.5);
+          if (horiz) addBox(wallMat, 0.55, h, wallThickness, along, h / 2, fixed);
+          else addBox(wallMat, wallThickness, h, 0.55, fixed, h / 2, along);
+        });
+        // rubble pile at breach foot (sides only, path centre clear)
+        for (let i = 0; i < 7; i++) {
+          const along = c + side * (gapHalf - 0.4 - Math.random() * 0.9);
+          const out = (Math.random() - 0.5) * 2.4;
+          const sz = 0.35 + Math.random() * 0.7;
+          const rx = horiz ? along : fixed + out, rz = horiz ? fixed + out : along;
+          addBox(rubbleMat, sz, sz * 0.55, sz * 0.8, rx, sz * 0.24, rz, Math.random() * 3, (Math.random() - 0.5) * 0.5);
+        }
+        // exposed rebar rods leaning out of the breach
+        for (let i = 0; i < 3; i++) {
+          const along = c + side * (gapHalf - 0.3);
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 5),
+            new THREE.MeshStandardMaterial({ color: 0x4a3428, roughness: 0.7, metalness: 0.6 }));
+          rod.position.set(horiz ? along : fixed, 2.6 - i * 0.7, horiz ? fixed : along);
+          rod.rotation.z = side * (horiz ? 0.9 : 0.2); rod.rotation.x = horiz ? 0.2 : side * 0.9;
+          this.scene.add(rod);
+        }
+      }
+      // dark alley outside the breach: side walls + end backdrop, so the
+      // zombie walks out of darkness, not out of thin air.
+      for (const side of [-1, 1]) {
+        const along = c + side * (gapHalf + 0.7);
+        const ax = horiz ? along : fixed - g.ix * 3.6;
+        const az = horiz ? fixed - g.iz * 3.6 : along;
+        if (horiz) addBox(darkMat, 1.2, 6, 7.4, ax, 3, az);
+        else addBox(darkMat, 7.4, 6, 1.2, ax, 3, az);
+      }
+      const bx = g.gx - g.ix * 7.6, bz = g.gz - g.iz * 7.6;
+      if (horiz) addBox(wallMat, 9.5, 6.5, 1, bx, 3.25, bz);
+      else addBox(wallMat, 1, 6.5, 9.5, bx, 3.25, bz);
+      // alley floor strip
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(horiz ? 8.4 : 8.6, horiz ? 8.6 : 8.4),
+        new THREE.MeshStandardMaterial({ color: 0x0d1117, roughness: 1 }));
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.set(g.gx - g.ix * 3.8, 0.02, g.gz - g.iz * 3.8);
+      floor.receiveShadow = true;
+      this.scene.add(floor);
+      // invisible wall: player gate se bahar nahi (zombie ke liye khula)
+      this.obstacles.push(horiz
+        ? { x: g.gx, z: g.gz, width: gapHalf * 2, depth: wallThickness, height: wallHeight, isVaultable: false, playerOnly: true }
+        : { x: g.gx, z: g.gz, width: wallThickness, depth: gapHalf * 2, height: wallHeight, isVaultable: false, playerOnly: true });
+      // warning beacon above breach (blink jab zombie is gate se aa raha ho)
+      const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), beaconMat);
+      beacon.position.set(g.gx + g.iz * 2.72 + g.ix * 0.85, 3.95, g.gz + g.ix * 2.72 + g.iz * 0.85);
+      this.scene.add(beacon);
+      this.gates.push({ x: g.gx, z: g.gz, ix: g.ix, iz: g.iz, warnT: 0, beaconMat, phase: Math.random() * 10 });
+    }
 
-    walls.forEach(w => {
-      const geo = new THREE.BoxGeometry(w.w, wallHeight, w.d);
-      const mesh = new THREE.Mesh(geo, wallMat);
-      mesh.position.set(w.x, wallHeight / 2, w.z);
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-
-      this.obstacles.push({
-        x: w.x,
-        z: w.z,
-        width: w.w,
-        depth: w.d,
-        height: wallHeight,
-        isVaultable: false
-      });
-    });
+    this._initInsideDressing(addBox, rubbleMat, darkMat);
 
     // Biohazard Quarantine Warning Billboard
     const signGroup = new THREE.Group();
@@ -428,6 +535,121 @@ class CityEnvironment {
     signGroup.add(textPlane);
 
     this.scene.add(signGroup);
+  }
+
+
+  // v3.74 andar ka apocalypse dressing: tooti gaadiyaan (cover bhi),
+  // jalte drum, malba, jale nishan. Sab procedural shapes, koi download
+  // nahi, merged/instanced jahan ho sake.
+  _initInsideDressing(addBox, rubbleMat, darkMat) {
+    // --- wrecked cars (cover obstacles) ---
+    const carCols = [0x8a4636, 0x446a8a, 0x77755f];
+    const makeCar = (x, z, rotY, col, flipped) => {
+      const grp = new THREE.Group();
+      grp.position.set(x, flipped ? 0.85 : 0, z);
+      grp.rotation.y = rotY;
+      if (flipped) grp.rotation.z = Math.PI * 0.92;
+      const bodyMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.75, metalness: 0.35 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.62, 1.85), bodyMat);
+      body.position.y = 0.55; body.castShadow = true; body.receiveShadow = true; grp.add(body);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.58, 1.7),
+        new THREE.MeshStandardMaterial({ color: 0x2c3e4e, roughness: 0.35, metalness: 0.4 }));
+      cabin.position.set(-0.15, 1.12, 0); cabin.castShadow = true; grp.add(cabin);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.95 });
+      for (const [wx, wz] of [[-1.45, 0.92], [1.45, 0.92], [-1.45, -0.92], [1.45, -0.92]]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12), wheelMat);
+        wheel.rotation.x = Math.PI / 2; wheel.position.set(wx, 0.36, wz); grp.add(wheel);
+      }
+      // burnt patch on bonnet
+      const scorch = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.06, 1.5),
+        new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 1 }));
+      scorch.position.set(1.45, 0.89, 0); grp.add(scorch);
+      this.scene.add(grp);
+      this.obstacles.push({ x, z, width: 4.2, depth: 1.9, height: 1.45, rotY, isVaultable: false });
+    };
+    makeCar(-18, -17, 0.6, carCols[0], false);
+    makeCar(18, 17, -0.45, carCols[1], false);
+    makeCar(-19, 19, 1.15, carCols[2], true);
+    makeCar(20, -19, 2.4, carCols[0], false);
+
+    // --- burning drums with animated flame sprites ---
+    const fc = document.createElement('canvas'); fc.width = 64; fc.height = 128;
+    const fx = fc.getContext('2d');
+    const grad = fx.createRadialGradient(32, 96, 4, 32, 78, 62);
+    grad.addColorStop(0, 'rgba(255,190,90,0.95)');
+    grad.addColorStop(0.45, 'rgba(255,110,30,0.75)');
+    grad.addColorStop(1, 'rgba(200,40,5,0)');
+    fx.fillStyle = grad;
+    fx.beginPath();
+    fx.moveTo(32, 2); fx.bezierCurveTo(52, 48, 56, 84, 46, 112);
+    fx.bezierCurveTo(38, 126, 26, 126, 18, 112);
+    fx.bezierCurveTo(8, 84, 12, 48, 32, 2); fx.fill();
+    const flameTex = new THREE.CanvasTexture(fc);
+    this._drumFlames = [];
+    const drumMat = new THREE.MeshStandardMaterial({ color: 0x37424e, roughness: 0.8, metalness: 0.4 });
+    const drumSpots = [[-13, 6], [13, -6], [-6, 20], [7, -20], [22, 6]];
+    drumSpots.forEach(([x, z], di) => {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.05, 12), drumMat);
+      drum.position.set(x, 0.53, z); drum.castShadow = true; drum.receiveShadow = true;
+      this.scene.add(drum);
+      this.obstacles.push({ x, z, width: 0.9, depth: 0.9, height: 1.05, rotY: 0, isVaultable: true });
+      for (let i = 0; i < 3; i++) {
+        const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: flameTex, transparent: true, opacity: 0.85, depthWrite: false,
+          blending: THREE.AdditiveBlending
+        }));
+        spr.position.set(x + (Math.random() - 0.5) * 0.3, 1.45, z + (Math.random() - 0.5) * 0.3);
+        spr.scale.set(1.0, 1.35, 1);
+        this.scene.add(spr);
+        this._drumFlames.push({ spr, phase: Math.random() * 10, baseY: 1.45 });
+      }
+      if (di < 2) { // sirf 2 real lights (perf), baki sprite glow
+        const pl = new THREE.PointLight(0xff7722, 1.5, 11);
+        pl.position.set(x, 1.7, z);
+        this.scene.add(pl);
+        (this._drumLights = this._drumLights || []).push({ pl, phase: Math.random() * 10 });
+      }
+    });
+
+    // --- rubble slabs scattered (one InstancedMesh, no collision) ---
+    const rubbleGeo = new THREE.BoxGeometry(1, 0.32, 0.75);
+    const rubble = new THREE.InstancedMesh(rubbleGeo, rubbleMat, 150);
+    const dummy = new THREE.Object3D();
+    let placed = 0, guard = 0;
+    while (placed < 150 && guard++ < 3000) {
+      const x = (Math.random() - 0.5) * 58, z = (Math.random() - 0.5) * 58;
+      if (Math.hypot(x, z) < 5) continue; // spawn area saaf
+      dummy.position.set(x, 0.06, z);
+      dummy.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI, (Math.random() - 0.5) * 0.35);
+      const sc = 0.3 + Math.random() * 0.8;
+      dummy.scale.set(sc, sc * (0.5 + Math.random() * 0.8), sc);
+      dummy.updateMatrix();
+      rubble.setMatrixAt(placed++, dummy.matrix);
+    }
+    rubble.count = placed;
+    rubble.receiveShadow = true;
+    this.scene.add(rubble);
+
+    // --- scorch decals on ground ---
+    const scorchMat = new THREE.MeshBasicMaterial({ color: 0x050506, transparent: true, opacity: 0.45, depthWrite: false });
+    for (let i = 0; i < 16; i++) {
+      const r = 1.2 + Math.random() * 2.6;
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 20), scorchMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set((Math.random() - 0.5) * 52, 0.03, (Math.random() - 0.5) * 52);
+      this.scene.add(disc);
+    }
+
+    // --- broken inner wall chunks near corners ---
+    addBox(darkMat, 5.5, 2.6, 0.7, -25, 1.3, -25, 0.5);
+    addBox(darkMat, 4.2, 1.7, 0.7, -22.5, 0.85, -27.5, 0.5);
+    addBox(darkMat, 5.5, 2.2, 0.7, 25, 1.1, 25, -0.4);
+    addBox(darkMat, 3.6, 3.1, 0.7, 26, 1.55, -24, 0.9);
+  }
+
+  // v3.74 gate warning: zombie is gate se aa raha hai
+  warnGate(i) {
+    if (this.gates && this.gates[i]) this.gates[i].warnT = 2.6;
   }
 
   // v3.60 — APOCALYPSE SKY REDESIGN. Cloud SPRITES REMOVED entirely:
@@ -1505,6 +1727,31 @@ class CityEnvironment {
     // v3.55: clouds drift + distant lightning.
     this._updateSky(delta);
     this._updateOutsideCity(delta, time);
+    // v3.74 gate beacons + drum flames + ek blink lamp
+    if (this.gates) for (const g of this.gates) {
+      if (g.warnT > 0) {
+        g.warnT -= delta;
+        g.beaconMat.color.setHex(Math.sin(time * 16 + g.phase) > 0 ? 0xff2233 : 0x550a12);
+      } else {
+        g.beaconMat.color.setHex(Math.sin(time * 2 + g.phase) > 0.55 ? 0xaa1626 : 0x3d0a10);
+      }
+    }
+    if (this._drumFlames) for (const f of this._drumFlames) {
+      const w = Math.sin(time * 11 + f.phase) * 0.5 + Math.sin(time * 23 + f.phase * 2) * 0.5;
+      f.spr.scale.set(0.98 + w * 0.18, 1.32 + w * 0.32, 1);
+      f.spr.position.y = f.baseY + w * 0.07;
+      f.spr.material.opacity = 0.78 + w * 0.16;
+    }
+    if (this._drumLights) for (const d of this._drumLights) {
+      d.pl.intensity = 1.45 + Math.sin(time * 13 + d.phase) * 0.35 + Math.sin(time * 29 + d.phase) * 0.18;
+    }
+    if (this._insideLamps) for (const l of this._insideLamps) {
+      if (!l.blink) continue;
+      const cyc = (time * 0.45 + l.phase) % 3;
+      const on = cyc > 2.25 ? (Math.sin(time * 36 + l.phase) > -0.25) : true;
+      l.light.intensity = on ? 2.2 : 0.15;
+      l.bulbMat.color.setHex(on ? 0xdfe9ff : 0x39424e);
+    }
 
     // Pulse emergency beacon
     if (this.emergencyLight) {
@@ -1550,7 +1797,7 @@ class CityEnvironment {
 
   // Continuous Sliding Collision Resolution with Depenetration
   // Prevents player from EVER getting stuck inside or penetrating obstacles!
-  resolveCollisions(playerPos, playerVelocity, playerRadius, playerY, ignoreObs = null) {
+  resolveCollisions(playerPos, playerVelocity, playerRadius, playerY, ignoreObs = null, forZombie = false) {
     const effectiveRadius = playerRadius;
 
     // Up to 4 relaxation passes to resolve corner pinches and multiple adjacent obstacles
@@ -1561,6 +1808,8 @@ class CityEnvironment {
         if (ignoreObs && obs === ignoreObs) {
           continue;
         }
+        // v3.74 invisible gate wall sirf player ke liye, zombie gate se ghusta hai
+        if (forZombie && obs.playerOnly) continue;
 
         // If player has jumped completely on top or over the obstacle, skip horizontal collision
         if (playerY >= obs.height - 0.05) {

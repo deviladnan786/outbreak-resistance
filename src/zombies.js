@@ -1309,7 +1309,7 @@ class Zombie {
         this._tmpDir.set(dx / dist, 0, dz / dist);
         this.scene.position.addScaledVector(this._tmpDir, this._enrageRunSpeed * dt);
         if (environment && environment.resolveCollisions) {
-          environment.resolveCollisions(this.scene.position, this._tmpDir, this.cfg.radius, 0);
+          environment.resolveCollisions(this.scene.position, this._tmpDir, this.cfg.radius, 0, null, true);
         }
       }
       if (dist <= this.cfg.range) {
@@ -1373,7 +1373,14 @@ class Zombie {
     // ever dies (weight 0 after a fade), playClip self-heals it instead of
     // the zombie floating in bind pose with no leg animation.
     this.playClip(this.chaseClip(), 0.1);
-    const px = player.position.x, pz = player.position.z;
+    // v3.74 gate entry: pehle gate ke andar wala waypoint, phir player
+    let px = player.position.x, pz = player.position.z;
+    if (this.entryTarget) {
+      const edx = this.entryTarget.x - this.scene.position.x;
+      const edz = this.entryTarget.z - this.scene.position.z;
+      if (Math.hypot(edx, edz) < 1.3) this.entryTarget = null;
+      else { px = this.entryTarget.x; pz = this.entryTarget.z; }
+    }
     const dx = px - this.scene.position.x;
     const dz = pz - this.scene.position.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
@@ -1383,7 +1390,7 @@ class Zombie {
     // it is a real "he sees you" check, not a tautology. If he walks
     // ~6s without reaching attack range, he enrages instead (roar ->
     // run -> jump), gated by the 15s cooldown.
-    if (this.typeKey === 'skeleton' && !this.crawling) {
+    if (this.typeKey === 'skeleton' && !this.crawling && !this.entryTarget) {
       const fx = Math.sin(this.scene.rotation.y), fz = Math.cos(this.scene.rotation.y);
       const facing = dist > 0.001 ? (fx * dx + fz * dz) / dist : 1;
       if (!this._spotRoared && dist <= 15 && facing > 0.5) {
@@ -1413,7 +1420,7 @@ class Zombie {
       this.scene.position.addScaledVector(this._tmpVel, dt);
       // Slide along walls/barriers (mutates position + velocity)
       if (environment && environment.resolveCollisions) {
-        environment.resolveCollisions(this.scene.position, this._tmpVel, this.cfg.radius, 0);
+        environment.resolveCollisions(this.scene.position, this._tmpVel, this.cfg.radius, 0, null, true);
       }
       // Separation: push apart from nearby zombies so they don't stack
       for (const other of zombies) {
@@ -1438,7 +1445,7 @@ class Zombie {
     // animation). The Revenant now uses his own retargeted
     // 'zombie_biting_revenant' (his own crawl clip is no longer the
     // attack); falls back to the crawl clip if the retarget is missing.
-    if (dist <= this.cfg.range && this.attackCooldown <= 0) {
+    if (!this.entryTarget && dist <= this.cfg.range && this.attackCooldown <= 0) {
       this.state = 'attack';
       // v3.22b — ALTERNATING BOSS ATTACKS: the skeleton alternates
       // sweep / slam each swing (first swing is the slam, then sweep,
@@ -1959,16 +1966,26 @@ class ZombieManager {
     // v3.22: never spawn a type that isn't loaded AND warmed (a
     // deferred type still downloading/warming stays queued).
     if (!this.templates[typeKey] || !this._warmedTypes.has(typeKey) || !this._texReadyTypes.has(typeKey) || !this._clipsReady(typeKey)) return; // v3.53 texture + v3.60 clip gate (no T-pose)
-    // Spawn 12-17m from the player so they are visible immediately, clamped to the arena
-    const angle = Math.random() * Math.PI * 2;
-    const dist = 12 + Math.random() * 5;
-    let x = this.player.position.x + Math.cos(angle) * dist;
-    let z = this.player.position.z + Math.sin(angle) * dist;
-    x = Math.max(-30, Math.min(30, x));
-    z = Math.max(-30, Math.min(30, z));
+    // v3.74 GATE ENTRY: zombie toote hue gate ke bahar andheri gali se
+    // chal ke andar aata hai — pop-in khatm. Player ke paas wale gate
+    // se nahi aata (paas pop jaisa lagega), gate beacon blink karta hai.
+    const gates = (this.environment && this.environment.gates) || null;
+    if (!gates || !gates.length) return;
+    const px = this.player.position.x, pz = this.player.position.z;
+    let cands = gates.map((g, i) => ({ g, i, d: Math.hypot(g.x - px, g.z - pz) })).filter(c => c.d > 13);
+    if (!cands.length) cands = gates.map((g, i) => ({ g, i, d: Math.hypot(g.x - px, g.z - pz) }))
+      .sort((a, b) => b.d - a.d).slice(0, 1);
+    const pick = cands[Math.floor(Math.random() * cands.length)];
+    const g = pick.g;
+    const lat = (Math.random() - 0.5) * 3.2; // gali me lateral offset
+    const perpX = g.iz, perpZ = g.ix;
+    const x = g.x - g.ix * 4.4 + perpX * lat;
+    const z = g.z - g.iz * 4.4 + perpZ * lat;
     const zombie = new Zombie(this, typeKey, x, z, this.wave);
+    zombie.entryTarget = { x: g.x + g.ix * 4.6, z: g.z + g.iz * 4.6 };
+    zombie.scene.rotation.y = Math.atan2(g.ix, g.iz);
     this.zombies.push(zombie);
-    this.spawnMarker(x, z);
+    if (this.environment.warnGate) this.environment.warnGate(pick.i);
   }
 
   spawnMarker(x, z) {
