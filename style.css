@@ -687,20 +687,22 @@ html, body {
   88% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -10px) scale(.99); }
 }
-/* v3.81 STEP 3 boss banner: naam aur bada, screen ke beech ke paas */
+/* v3.83 boss banner chhota lower-third: Zakariya — bada banner cutscene
+   entry ko chhupa deta tha. Ab letterbox ke just upar patli strip hai,
+   pura cutscene (boss + tootta gap) upar saaf dikhta hai, naam mobile
+   par bhi ek line me padha jata hai. */
 .threat-banner.boss {
-  bottom: max(24vh, 150px);
-  width: min(680px, calc(100vw - 24px));
-  padding: 14px 34px 16px;
+  bottom: max(8.5vh, 46px);
+  width: min(430px, calc(100vw - 32px));
+  padding: 5px 18px 6px;
 }
 .threat-banner.boss .threat-banner-name {
-  /* v3.82 BONE BRUTE lamba naam — ek line me fit, mobile par bhi */
-  font-size: clamp(32px, 7vw, 68px);
-  letter-spacing: .14em;
-  text-indent: .14em;
+  font-size: clamp(20px, 3.8vw, 30px);
+  letter-spacing: .16em;
+  text-indent: .16em;
   white-space: nowrap;
 }
-.threat-banner.boss .threat-banner-sub { font-size: clamp(10px, 2vw, 14px); }
+.threat-banner.boss .threat-banner-sub { font-size: clamp(9px, 1.6vw, 11px); }
 
 /* v3.81 boss cutscene letterbox + skip */
 .cutscene-bar {

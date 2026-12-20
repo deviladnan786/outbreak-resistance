@@ -729,19 +729,16 @@ class Zombie {
     // HEALTH BAR: small sprite above the head, green -> yellow -> red.
     // Canvas texture redrawn only when HP changes (cheap).
     // (Counter-scaled like the hitbox — see SCALE FIX above.)
-    // v3.82: boss health bar par naam label bhi (BONE BRUTE — asal
-    // zombie naam, SKELETON sirf model file ka naam tha). Baaki
-    // zombies ki bar waise hi chhoti, bina naam ke.
-    this._hpName = this.typeKey === 'skeleton' ? 'BONE BRUTE' : null;
+    // v3.83: health bar ke upar naam NAHI (Zakariya) — boss ka naam
+    // sirf entry banner me aata hai. Sab zombies ki bar ek jaisi chhoti.
     this._hpCanvas = document.createElement('canvas');
-    this._hpCanvas.width = this._hpName ? 256 : 64;
-    this._hpCanvas.height = this._hpName ? 52 : 8;
+    this._hpCanvas.width = 64;
+    this._hpCanvas.height = 8;
     this._hpCtx = this._hpCanvas.getContext('2d');
     this._hpTex = new THREE.CanvasTexture(this._hpCanvas);
     this._hpMat = new THREE.SpriteMaterial({ map: this._hpTex, transparent: true, depthWrite: false });
     this._hpSprite = new THREE.Sprite(this._hpMat);
-    if (this._hpName) this._hpSprite.scale.set(1.7 * invS, 0.345 * invS, 1);
-    else this._hpSprite.scale.set(0.9 * invS, 0.1125 * invS, 1);
+    this._hpSprite.scale.set(0.9 * invS, 0.1125 * invS, 1);
     // v3.22: bar height scales with the body — the boss's bar sits at
     // 2.15m × 1.32 = 2.84m, above his 2.5m head (not floating at 2.15m
     // in front of his chest). Bar width stays 0.9m.
@@ -1147,25 +1144,10 @@ class Zombie {
     const w = this._hpCanvas.width, h = this._hpCanvas.height;
     const frac = Math.max(0, this.hp / this.maxHp);
     ctx.clearRect(0, 0, w, h);
-    if (this._hpName) {
-      // v3.82 boss: naam upar, health bar neeche
-      ctx.font = '900 30px Orbitron, Arial, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.strokeText(this._hpName, w / 2, 17);
-      ctx.fillStyle = '#f3e9d2';
-      ctx.fillText(this._hpName, w / 2, 17);
-      const by = h - 15;
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      ctx.fillRect(8, by, w - 16, 11);
-      ctx.fillStyle = frac > 0.5 ? '#39d353' : (frac > 0.25 ? '#e3b341' : '#f85149');
-      ctx.fillRect(10, by + 2, (w - 20) * frac, 7);
-    } else {
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = frac > 0.5 ? '#39d353' : (frac > 0.25 ? '#e3b341' : '#f85149');
-      ctx.fillRect(1, 1, (w - 2) * frac, h - 2);
-    }
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = frac > 0.5 ? '#39d353' : (frac > 0.25 ? '#e3b341' : '#f85149');
+    ctx.fillRect(1, 1, (w - 2) * frac, h - 2);
     this._hpTex.needsUpdate = true;
   }
 
