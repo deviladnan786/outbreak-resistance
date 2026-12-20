@@ -867,7 +867,7 @@ class CityEnvironment {
       ex.fillStyle = '#000'; ex.fillRect(0, 0, W, H);
       // concrete grime: vertical streaks + patches
       for (let i = 0; i < 260; i++) {
-        x.fillStyle = `rgba(${10 + rnd() * 30},${14 + rnd() * 30},${20 + rnd() * 34},${0.10 + rnd() * 0.22})`;
+        x.fillStyle = `rgba(${24 + rnd() * 36},${32 + rnd() * 38},${44 + rnd() * 42},${0.08 + rnd() * 0.18})`;
         x.fillRect(rnd() * W, rnd() * H, rr(2, 26), rr(8, 90));
       }
       // floor slabs
@@ -880,7 +880,7 @@ class CityEnvironment {
           const roll = rnd();
           if (roll < fireChance) { // burning window
             const g = x.createLinearGradient(0, wy, 0, wy + wh);
-            g.addColorStop(0, '#ffd27a'); g.addColorStop(0.55, '#ff7a1e'); g.addColorStop(1, '#c22e00');
+            g.addColorStop(0, '#ffb35c'); g.addColorStop(0.55, '#f06414'); g.addColorStop(1, '#a82600');
             x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
             ex.fillStyle = g; ex.fillRect(wx, wy, ww, wh);
             // soot above the fire window
@@ -888,11 +888,11 @@ class CityEnvironment {
             x.beginPath(); x.moveTo(wx, wy); x.lineTo(wx + ww, wy);
             x.lineTo(wx + ww * 0.8, wy - ch * 0.5); x.lineTo(wx + ww * 0.2, wy - ch * 0.5);
             x.closePath(); x.fill();
-          } else if (roll < fireChance + 0.10) { // faint lit window
-            x.fillStyle = '#5a4a2c'; x.fillRect(wx, wy, ww, wh);
+          } else if (roll < fireChance + 0.05) { // faint lit window
+            x.fillStyle = '#6f6a58'; x.fillRect(wx, wy, ww, wh);
             ex.fillStyle = '#3a2c14'; ex.fillRect(wx, wy, ww, wh);
           } else { // broken dark window
-            x.fillStyle = rnd() < 0.5 ? '#0b1018' : '#16202e';
+            x.fillStyle = rnd() < 0.5 ? '#1a2636' : '#2b3c52';
             x.fillRect(wx, wy, ww, wh);
             if (rnd() < 0.4) { // cracked shard highlight
               x.fillStyle = 'rgba(120,150,180,0.20)';
@@ -914,7 +914,7 @@ class CityEnvironment {
       }
       // burnt top edge
       const tg = x.createLinearGradient(0, 0, 0, 70);
-      tg.addColorStop(0, 'rgba(0,0,0,0.85)'); tg.addColorStop(1, 'rgba(0,0,0,0)');
+      tg.addColorStop(0, 'rgba(0,0,0,0.55)'); tg.addColorStop(1, 'rgba(0,0,0,0)');
       x.fillStyle = tg; x.fillRect(0, 0, W, 70);
       const map = new THREE.CanvasTexture(c);
       map.encoding = THREE.sRGBEncoding;
@@ -927,14 +927,16 @@ class CityEnvironment {
     // fog turned the facades into black silhouettes in screenshot check.
     // Colours are baked to match the map's night palette; fog still
     // applies so distance reads correctly.
-    const facadeMats = [
-      ['#3a4554', 0.12], ['#313b49', 0.08], ['#414c5c', 0.15], ['#2c3542', 0.05]
-    ].map(([base, fire]) => {
-      const t = makeFacade(base, fire);
-      return new THREE.MeshBasicMaterial({ map: t.map, fog: false });
-    });
-    const roofMat = new THREE.MeshBasicMaterial({ color: 0x232c38, fog: false });
-    const farMat = new THREE.MeshBasicMaterial({ color: 0x141b26, fog: false });
+    // v3.69: brighter facades so buildings read clearly at night;
+    // far ring uses the same facade textures (tinted down), not blank grey.
+    const facadeTex = [
+      ['#5b6a7d', 0.10], ['#4f5f73', 0.07], ['#65758a', 0.12], ['#48586c', 0.05]
+    ].map(([base, fire]) => makeFacade(base, fire).map);
+    const facadeMats = facadeTex.map(map =>
+      new THREE.MeshBasicMaterial({ map, fog: false }));
+    const farMats = facadeTex.map(map =>
+      new THREE.MeshBasicMaterial({ map, color: 0x8d9cae, fog: false }));
+    const roofMat = new THREE.MeshBasicMaterial({ color: 0x39465a, fog: false });
 
     // ---- Merge helper: transformed boxes -> one geometry per material ----
     const buckets = new Map();
@@ -948,21 +950,33 @@ class CityEnvironment {
       buckets.get(mat).push(g);
     };
     const fireSpots = []; // {x,y,z} for glow sprites + smoke
+    const blinkSpots = []; // room lights blinking on/off on facades
 
     const addBuilding = (px, pz, rotY, far) => {
       const w = rr(10, 17), d = rr(9, 14);
       const h = far ? rr(20, 38) : rr(11, 24);
       const tilt = rnd() < 0.18 ? rr(-0.035, 0.035) : 0;
-      const mat = far ? farMat : facadeMats[Math.floor(rnd() * facadeMats.length)];
+      const mat = far ? farMats[Math.floor(rnd() * farMats.length)] : facadeMats[Math.floor(rnd() * facadeMats.length)];
       pushBox(mat, w, h, d, px, h / 2 - 0.5, pz, rotY, tilt);
       // broken roof slab / rooftop block
       if (!far && rnd() < 0.7) {
         pushBox(roofMat, w * rr(0.3, 0.6), rr(1, 2.6), d * rr(0.3, 0.6),
           px + rr(-w / 5, w / 5), h - 0.4, pz + rr(-d / 5, d / 5), rotY + rr(-0.2, 0.2));
       }
-      if (!far && rnd() < 0.45) {
+      if (!far && rnd() < 0.85) {
         const fl = Math.hypot(px, pz) || 1;
         fireSpots.push({ x: px - (px / fl) * (d / 2 + 1), y: h - rr(1, 5), z: pz - (pz / fl) * (d / 2 + 1), s: rr(3, 6) });
+      }
+      if (!far && rnd() < 0.75) {
+        // 1-2 room lights on the arena-facing facade, blink on/off
+        const fl = Math.hypot(px, pz) || 1;
+        const fx = px - (px / fl) * (d / 2 + 0.4), fz = pz - (pz / fl) * (d / 2 + 0.4);
+        const tx = -pz / fl, tz = px / fl; // tangent along facade
+        const n = rnd() < 0.5 ? 1 : 2;
+        for (let i = 0; i < n; i++) {
+          const off = rr(-w / 3, w / 3);
+          blinkSpots.push({ x: fx + tx * off, y: rr(3, Math.max(4, h - 2)), z: fz + tz * off });
+        }
       }
     };
 
@@ -985,7 +999,7 @@ class CityEnvironment {
     ring(68, 84, 19, true);   // far ring, dark silhouettes
 
     // Rubble just outside the wall + scattered wreckage slabs.
-    const rubbleMat = new THREE.MeshBasicMaterial({ color: 0x2a333f, fog: false });
+    const rubbleMat = new THREE.MeshBasicMaterial({ color: 0x3d4a5c, fog: false });
     for (let i = 0; i < 90; i++) {
       const side = Math.floor(rnd() * 4), t = rr(-38, 38), off = rr(34.5, 44);
       let px, pz;
@@ -994,6 +1008,25 @@ class CityEnvironment {
       const s = rr(0.8, 3.2);
       pushBox(rubbleMat, s, s * rr(0.3, 0.7), s * rr(0.6, 1.2),
         px, s * 0.18, pz, rnd() * Math.PI, rr(-0.15, 0.15));
+    }
+
+    // v3.69: street lights outside the wall — poles merged, glow sprites
+    // added later; some flicker/blink on-off.
+    const poleMat = new THREE.MeshBasicMaterial({ color: 0x2e3a4a, fog: false });
+    const streetSpots = [];
+    for (let side = 0; side < 4; side++) {
+      for (let t = -36; t <= 36; t += 16) {
+        const off = 38.5;
+        let px, pz, dx, dz;
+        if (side === 0) { px = t; pz = -off; dx = 0; dz = 1; }
+        else if (side === 1) { px = t; pz = off; dx = 0; dz = -1; }
+        else if (side === 2) { px = -off; pz = t; dx = 1; dz = 0; }
+        else { px = off; pz = t; dx = -1; dz = 0; }
+        pushBox(poleMat, 0.28, 7.5, 0.28, px, 3.75, pz);
+        pushBox(poleMat, Math.abs(dx) * 2.2 + 0.28, 0.24, Math.abs(dz) * 2.2 + 0.28,
+          px + dx * 1.1, 7.5, pz + dz * 1.1);
+        streetSpots.push({ x: px + dx * 2.2, y: 7.35, z: pz + dz * 2.2, blink: rnd() < 0.35 });
+      }
     }
 
     // Build merged meshes (~8 draw calls total).
@@ -1025,7 +1058,7 @@ class CityEnvironment {
     // Outside ground so the arena sits on earth, not sky.
     const outGround = new THREE.Mesh(
       new THREE.CircleGeometry(110, 40),
-      new THREE.MeshBasicMaterial({ color: 0x161c25, fog: false })
+      new THREE.MeshBasicMaterial({ color: 0x232e3d, fog: false })
     );
     outGround.rotation.x = -Math.PI / 2;
     outGround.position.y = -0.06;
@@ -1036,8 +1069,8 @@ class CityEnvironment {
     glowCanvas.width = glowCanvas.height = 128;
     const gx = glowCanvas.getContext('2d');
     const grad = gx.createRadialGradient(64, 64, 2, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(255,190,90,0.95)');
-    grad.addColorStop(0.35, 'rgba(255,110,25,0.55)');
+    grad.addColorStop(0, 'rgba(255,150,60,0.85)');
+    grad.addColorStop(0.35, 'rgba(240,90,20,0.45)');
     grad.addColorStop(1, 'rgba(255,60,0,0)');
     gx.fillStyle = grad; gx.fillRect(0, 0, 128, 128);
     const glowTex = new THREE.CanvasTexture(glowCanvas);
@@ -1055,8 +1088,40 @@ class CityEnvironment {
     }
     const smokeTex = new THREE.CanvasTexture(smokeCanvas);
 
+    // Flame texture: teardrop, orange-red (not yellow blob)
+    const flameCanvas = document.createElement('canvas');
+    flameCanvas.width = 64; flameCanvas.height = 128;
+    const fx2 = flameCanvas.getContext('2d');
+    const fg = fx2.createLinearGradient(0, 128, 0, 0);
+    fg.addColorStop(0, 'rgba(255,190,110,0.98)');
+    fg.addColorStop(0.35, 'rgba(255,120,25,0.92)');
+    fg.addColorStop(0.75, 'rgba(225,55,5,0.55)');
+    fg.addColorStop(1, 'rgba(170,30,0,0.08)');
+    fx2.fillStyle = fg;
+    fx2.beginPath();
+    fx2.moveTo(32, 2);
+    fx2.bezierCurveTo(46, 40, 50, 80, 44, 106);
+    fx2.bezierCurveTo(44, 122, 20, 122, 14, 104);
+    fx2.bezierCurveTo(14, 80, 18, 40, 32, 2);
+    fx2.fill();
+    const flameTex = new THREE.CanvasTexture(flameCanvas);
+
+    // Cool white street-light glow (no yellow)
+    const lampCanvas = document.createElement('canvas');
+    lampCanvas.width = lampCanvas.height = 128;
+    const lx = lampCanvas.getContext('2d');
+    const lg = lx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    lg.addColorStop(0, 'rgba(235,245,255,0.95)');
+    lg.addColorStop(0.3, 'rgba(180,210,240,0.45)');
+    lg.addColorStop(1, 'rgba(140,180,230,0)');
+    lx.fillStyle = lg; lx.fillRect(0, 0, 128, 128);
+    const lampTex = new THREE.CanvasTexture(lampCanvas);
+
     this._cityFires = [];
     this._citySmoke = [];
+    this._cityFlames = [];
+    this._cityBlink = [];
+    this._cityLamps = [];
     fireSpots.slice(0, 22).forEach((f, i) => {
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({
         map: glowTex, transparent: true, depthWrite: false,
@@ -1066,6 +1131,17 @@ class CityEnvironment {
       glow.scale.set(f.s, f.s * 0.8, 1);
       this.scene.add(glow);
       this._cityFires.push({ sprite: glow, base: f.s, phase: i * 1.7 });
+      // Animated flames rising from the fire spot
+      for (let k = 0; k < 3; k++) {
+        const fl2 = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: flameTex, transparent: true, depthWrite: false,
+          blending: THREE.AdditiveBlending, opacity: 0.9, fog: false
+        }));
+        fl2.position.set(f.x + rr(-1.2, 1.2), f.y + 1, f.z + rr(-1.2, 1.2));
+        this.scene.add(fl2);
+        this._cityFlames.push({ sprite: fl2, x: fl2.position.x, y0: f.y, z: fl2.position.z,
+          t: rnd(), speed: rr(0.5, 0.9), w: rr(1.5, 2.3) });
+      }
 
       for (let k = 0; k < 2; k++) {
         const sm = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -1078,15 +1154,66 @@ class CityEnvironment {
         this._citySmoke.push({ sprite: sm, x: f.x, y0: f.y + 2, z: f.z, t: rnd(), speed: rr(0.018, 0.035) });
       }
     });
+    // Blinking room lights (pale warm rectangles on facades)
+    blinkSpots.slice(0, 36).forEach((b, i) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: lampTex, color: 0xd8c9a8, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, opacity: 0.8, fog: false
+      }));
+      sp.position.set(b.x, b.y, b.z);
+      sp.scale.set(1.5, 2.0, 1);
+      this.scene.add(sp);
+      this._cityBlink.push({ sprite: sp, phase: i * 2.39, period: rr(2.5, 7) });
+    });
+    // Street light glows
+    streetSpots.forEach((b, i) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: lampTex, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, opacity: 0.85, fog: false
+      }));
+      sp.position.set(b.x, b.y, b.z);
+      sp.scale.set(4.5, 4.5, 1);
+      this.scene.add(sp);
+      this._cityLamps.push({ sprite: sp, blink: b.blink, phase: i * 1.93 });
+    });
   }
 
   _updateOutsideCity(delta, time) {
     if (this._cityFires) {
       for (const f of this._cityFires) {
         const flick = 0.82 + 0.18 * Math.sin(time * 7 + f.phase) * Math.sin(time * 3.1 + f.phase * 2);
-        f.sprite.material.opacity = 0.75 * flick;
+        f.sprite.material.opacity = 0.55 * flick;
         const s = f.base * (0.94 + 0.10 * flick);
         f.sprite.scale.set(s, s * 0.8, 1);
+      }
+    }
+    if (this._cityFlames) {
+      for (const f of this._cityFlames) {
+        f.t += delta * f.speed;
+        if (f.t > 1) f.t -= 1;
+        const k = f.t;
+        f.sprite.position.set(f.x + Math.sin(time * 6 + f.x) * 0.3 * k, f.y0 + 0.8 + k * 5.0, f.z);
+        const w = f.w * (1 - k * 0.55) * (0.9 + 0.2 * Math.sin(time * 11 + f.x * 3));
+        f.sprite.scale.set(w, w * (3.4 + k * 1.6), 1);
+        f.sprite.material.opacity = 0.9 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+      }
+    }
+    if (this._cityBlink) {
+      for (const b of this._cityBlink) {
+        const cyc = ((time + b.phase) % b.period) / b.period;
+        // on most of cycle, off/flicker in a window
+        let o = 0.8;
+        if (cyc > 0.72 && cyc < 0.9) o = (Math.sin(time * 40 + b.phase) > 0 ? 0.75 : 0.05);
+        else if (cyc >= 0.9) o = 0.05;
+        b.sprite.material.opacity = o;
+      }
+    }
+    if (this._cityLamps) {
+      for (const l of this._cityLamps) {
+        if (!l.blink) { l.sprite.material.opacity = 0.85; continue; }
+        const cyc = ((time * 0.5 + l.phase) % 3);
+        l.sprite.material.opacity = cyc > 2.2
+          ? (Math.sin(time * 34 + l.phase) > -0.2 ? 0.85 : 0.08) : 0.85;
       }
     }
     if (this._citySmoke) {
