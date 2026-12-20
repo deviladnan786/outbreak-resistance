@@ -1244,8 +1244,13 @@ body.ios-not-standalone #rotate-prompt .rp-hs-tip { display: block; }
 .menu-hs-tip { font-size: 12px; letter-spacing: .5px; opacity: .75; margin-top: 12px; line-height: 1.5; }
 .menu-hs-tip.hidden { display: none; }
 
-/* v3.84 STEP 4 game intro: HUD chhupa, chhota title neeche.
-   Title camera sweep ko nahi dhakta — sirf neeche ki patli strip. */
+/* v3.85 STEP 4 cinematic intro: HUD chhupa, shots ke beech halki
+   fade-to-black, title sirf player shot me neeche ki patli strip
+   me — camera shots ko nahi dhakta. Skip button fade ke upar. */
+.intro-fade {
+  position: fixed; inset: 0; background: #000;
+  z-index: 66; pointer-events: none; opacity: 0;
+}
 body.intro #hud-overlay,
 body.intro #custom-crosshair,
 body.intro #touch-ui { display: none !important; }

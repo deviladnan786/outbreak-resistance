@@ -220,8 +220,8 @@ class OutbreakGame {
       // background under voices/gun; state driven by zombie manager).
       if (window.soundEngine.startGameMusic) window.soundEngine.startGameMusic();
     }
-    // v3.84 STEP 4: pehle ~5s intro (camera jale sheher ke upar se
-    // player par), phir control + wave 1. gameplayStart tabhi fire
+    // v3.85 STEP 4: pehle 13.5s cinematic intro (4 shots: aasmaan/
+    // sheher/battlefield/player), phir control + wave 1. gameplayStart tabhi fire
     // hoga jab player sach me khel sakta hai (intro end/skip).
     // v3.22 debug snapshot: asset state at the exact gameplayStart
     // moment (used by the v3.22 verifier — proves the deferred assets
@@ -1533,33 +1533,57 @@ class OutbreakGame {
   }
 
   // ================================================================
-  // v3.84 STEP 4 — GAME INTRO (match start, ~5.2s, skip hamesha).
-  // Camera jale hue sheher/buildings ke upar se ghum ke player ke
-  // peeche aata hai, letterbox + chhota title, phir control player
-  // ko aur wave 1 shuru. Sab in-engine hai — koi nayi file/download
-  // nahi, loading/size par zero effect. Intro ke dauraan zombie/
-  // timer ruke rehte hain (wave abhi shuru hi nahi hui).
+  // v3.85 STEP 4 — CINEMATIC GAME INTRO (match start, 13.5s,
+  // skip hamesha). Zakariya approved: ek tez sweep nahi, 4 alag
+  // shots alag angles se, har shot ko uska pura time —
+  //   1) AASMAAN 3.5s: toofani baadal, pakki bijli + garaj,
+  //      camera dheere neeche jhukta hai
+  //   2) JALA SHEHER 4s: buildings ke beech dheere guzarta camera,
+  //      jalti khidkiyaan/dhuaan/street light
+  //   3) BATTLEFIELD 3s: upar se poora map, gate/gaadi/drum
+  //   4) PLAYER 3s: camera peeche se paas, title, phir control
+  // Shots ke beech halki fade (cut jhatka na lage). Sab in-engine
+  // hai — koi nayi file/download nahi, loading/size zero effect.
+  // Intro ke dauraan zombie/timer ruke rehte hain.
   // ================================================================
   startIntroCutscene(onDone) {
     if (this._introCutscene) return;
     const p = this.player.position;
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
     // Aakhri camera jagah = aam third-person jagah (yaw 0), taaki
     // control milte hi camera jhatke se na ghume.
-    const endPos = new THREE.Vector3(p.x + 0.55, p.y + 1.5, p.z - 3.2);
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-46, 29, -42),  // jale sheher ke upar, bahar se
-      new THREE.Vector3(-39, 23, -10),  // paschim buildings ke saath
-      new THREE.Vector3(-25, 15, 17),   // dakshin-paschim se andar
-      new THREE.Vector3(-8, 6.5, 11),   // map ke upar neeche aata hua
-      new THREE.Vector3(-2.2, 3.0, 1.5),
-      endPos
-    ], false, 'catmullrom', 0.35);
+    const endPos = V(p.x + 0.55, p.y + 1.5, p.z - 3.2);
+    const lookEnd = V(p.x, p.y + 1.65, p.z + 20);
+    const shots = [
+      { // 1 AASMAAN — neeche se baadalon ki taraf, dheere jhukav
+        dur: 3.5, fov: 58,
+        posFrom: V(19, 2.0, 25), posTo: V(15, 3.4, 20),
+        lookFrom: V(-16, 36, -58), lookTo: V(-9, 23, -50)
+      },
+      { // 2 JALA SHEHER — camera boundary ke andar se paschim jalti
+        // buildings ke saath dheere glide, nazar facades par
+        dur: 4.0, fov: 55,
+        posFrom: V(-15, 10.5, 27), posTo: V(-23, 7.5, 1),
+        lookFrom: V(-56, 14, 0), lookTo: V(-54, 11, 27)
+      },
+      { // 3 BATTLEFIELD — upar kone se poora map dheere push-in
+        dur: 3.0, fov: 54,
+        posFrom: V(36, 36, 40), posTo: V(28, 29, 32),
+        lookFrom: V(-2, 0, -2), lookTo: V(0, 0.5, 0)
+      },
+      { // 4 PLAYER — peeche-side se dheere paas, aakhir me control
+        // wali jagah; nazar player se saamne ki taraf aakhri hisse me
+        dur: 3.0, fov: 50,
+        posFrom: V(p.x - 4.6, p.y + 2.7, p.z - 6.8), posTo: endPos,
+        lookFrom: V(p.x, p.y + 1.3, p.z), lookTo: lookEnd, playerShot: true
+      }
+    ];
+    let acc = 0;
+    for (const sh of shots) { sh.start = acc; acc += sh.dur; sh.end = acc; }
     this._introCutscene = {
-      t: 0, dur: 5.2, curve, onDone: onDone || null, struck: false,
-      prevFov: this.camera.fov,
-      lookFrom: new THREE.Vector3(0, 2.5, 0),
-      lookPlayer: new THREE.Vector3(p.x, p.y + 1.35, p.z),
-      lookEnd: new THREE.Vector3(p.x, p.y + 1.65, p.z + 20)
+      t: 0, dur: acc, shots, onDone: onDone || null, struck: false,
+      prevFov: this.camera.fov, endPos, lookEnd,
+      lookPlayer: V(p.x, p.y + 1.35, p.z)
     };
     this.cameraYaw = 0;
     this.cameraPitch = 0.05;
@@ -1577,47 +1601,74 @@ class OutbreakGame {
     const cs = this._introCutscene;
     if (!cs) return;
     cs.t += dt;
-    // v3.84: intro ke ~1.2s par ek pakki bijli + garaj (camera tab
-    // jale sheher ke upar hai, aasmaan/buildings frame me hain)
-    if (!cs.struck && cs.t >= 1.2) {
+    const t = Math.min(cs.t, cs.dur);
+    // Shot 1 (aasmaan) me ~1.1s par ek pakki bijli + garaj —
+    // camera tab baadalon ki taraf dekh raha hai, bolt frame me.
+    if (!cs.struck && cs.t >= 1.1) {
       cs.struck = true;
       if (this.environment && this.environment.triggerIntroLightning) {
         this.environment.triggerIntroLightning();
+        // Intro ke baaki shots me doosri random bijli na ghuse —
+        // agli aam bijli match ke andar apne interval par aayegi.
+        this.environment._nextLightning =
+          (this.environment._skyTime || 0) + 18 + Math.random() * 10;
       }
     }
-    const f = Math.min(1, cs.t / cs.dur);
-    // smoothstep: shuru/aakhir dheere, beech me tez sweep
+    const shot = cs.shots.find(sh => t < sh.end) || cs.shots[cs.shots.length - 1];
+    cs.shotIndex = cs.shots.indexOf(shot);
+    const f = Math.min(1, Math.max(0, (t - shot.start) / shot.dur));
+    // Har shot ke andar dheera ease-in-out: shuru/aakhir naram,
+    // beech me steady — koi shot rushed nahi lagta.
     const e = f * f * (3 - 2 * f);
-    this.camera.position.copy(cs.curve.getPoint(e));
-    // Nazar: sheher ke beech se player par, aakhir me saamne ki taraf
-    // (third-person aim direction) taaki control smooth mile.
+    this.camera.position.lerpVectors(shot.posFrom, shot.posTo, e);
     const look = new THREE.Vector3();
-    if (f < 0.72) {
-      const k = Math.min(1, f / 0.72);
-      look.lerpVectors(cs.lookFrom, cs.lookPlayer, k * k * (3 - 2 * k));
+    if (shot.playerShot) {
+      // Player shot: pehle 65% nazar player par, phir dheere
+      // saamne (aim direction) taaki control smooth mile.
+      if (f < 0.65) look.copy(cs.lookPlayer);
+      else {
+        const k = (f - 0.65) / 0.35;
+        look.lerpVectors(cs.lookPlayer, cs.lookEnd, k * k * (3 - 2 * k));
+      }
     } else {
-      const k = (f - 0.72) / 0.28;
-      look.lerpVectors(cs.lookPlayer, cs.lookEnd, k * k * (3 - 2 * k));
+      look.lerpVectors(shot.lookFrom, shot.lookTo, e);
     }
     this.camera.lookAt(look);
-    // Halka wide FOV sweep me, aakhir me aam 50 par wapas
-    const targetFov = f < 0.8 ? 56 : 50;
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 3.5 * Math.max(dt, 0.001));
+    this.camera.fov += (shot.fov - this.camera.fov) *
+      Math.min(1, 2.2 * Math.max(dt, 0.001));
     this.camera.updateProjectionMatrix();
-    // Title intro ke apne time se bandha hai (CSS animation asal
-    // time par chalti hai — slow phone par intro khinchta hai aur
-    // title pehle gayab ho jata).
+    // Shots ke beech halki fade-to-black (0.22s dono taraf) +
+    // shuru me fade-in — cut cinematic lage, jhatka nahi.
+    const fadeEl = document.getElementById('intro-fade');
+    if (fadeEl) {
+      let op = 0;
+      if (t < 0.55) op = 1 - t / 0.55;
+      for (let i = 1; i < cs.shots.length; i++) {
+        const cut = cs.shots[i].start;
+        const d = Math.abs(t - cut);
+        if (d < 0.22) op = Math.max(op, 1 - d / 0.22);
+      }
+      fadeEl.style.opacity = (op * 0.92).toFixed(3);
+    }
+    // Title sirf player shot me (aakhri 3s): fade-in, phir control
+    // milne se pehle halka fade-out. Intro ke apne time se bandha
+    // hai — slow phone par bhi sahi time par dikhega.
     const titleEl = document.getElementById('intro-title');
     if (titleEl) {
-      let op = 1, ty = 0;
-      if (f < 0.2) { const k = Math.max(0, (f - 0.06) / 0.14); op = k; ty = 14 * (1 - k); }
-      else if (f > 0.78) { const k = Math.min(1, (f - 0.78) / 0.17); op = 1 - k; ty = -8 * k; }
+      const pStart = cs.shots[3].start;
+      let op = 0, ty = 14;
+      if (t >= pStart) {
+        const pt = t - pStart;
+        if (pt < 0.7) { const k = pt / 0.7; op = k; ty = 14 * (1 - k); }
+        else if (pt > 2.45) { const k = Math.min(1, (pt - 2.45) / 0.5); op = 1 - k; ty = -8 * k; }
+        else { op = 1; ty = 0; }
+      }
       titleEl.style.opacity = op.toFixed(3);
       titleEl.style.transform = `translate(-50%, ${ty.toFixed(1)}px)`;
     }
     // Player idle khada saans leta dikhe, frozen statue nahi
     if (this.player && this.player.mixer) this.player.mixer.update(dt);
-    if (f >= 1) this.finishIntroCutscene(false);
+    if (cs.t >= cs.dur) this.finishIntroCutscene(false);
   }
 
   finishIntroCutscene(skipped) {
@@ -1626,7 +1677,7 @@ class OutbreakGame {
     this._introCutscene = null;
     // Skip ho ya pura chale, aakhri haalat ek hi: camera player ke
     // peeche, control player ke paas.
-    this.camera.position.copy(cs.curve.getPoint(1));
+    this.camera.position.copy(cs.endPos);
     this.camera.lookAt(cs.lookEnd);
     this.camera.fov = 50;
     this.camera.updateProjectionMatrix();
@@ -1637,6 +1688,8 @@ class OutbreakGame {
     document.body.classList.remove('intro');
     const titleEl = document.getElementById('intro-title');
     if (titleEl) { titleEl.style.opacity = '0'; }
+    const fadeEl = document.getElementById('intro-fade');
+    if (fadeEl) { fadeEl.style.opacity = '0'; }
     const skip = document.getElementById('cutscene-skip');
     if (skip) skip.classList.add('hidden');
     if (cs.onDone) cs.onDone();
@@ -2011,7 +2064,7 @@ class OutbreakGame {
 
     if (!this.isPaused) {
       if (this._introCutscene) {
-        // v3.84 intro: sirf camera + sheher (aag/dhuaan/bijli) chalta
+        // v3.85 intro: sirf camera + sheher (aag/dhuaan/bijli) chalta
         // hai; zombie/timer wave 1 ke saath intro ke baad shuru honge
         this.environment.update(delta, time);
         this._updateIntroCutscene(rawDelta);
