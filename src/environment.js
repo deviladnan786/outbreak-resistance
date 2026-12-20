@@ -3,8 +3,9 @@
  * Implements street grid, asphalt textures, lighting, fog, concrete jersey barriers, sandbags, and collision bounds.
  */
 class CityEnvironment {
-  constructor(scene) {
+  constructor(scene, maxAnisotropy) {
     this.scene = scene;
+    this._maxAniso = Math.max(4, Math.min(16, maxAnisotropy || 8)); // v3.78
     this.obstacles = []; // Array of collision boxes: { x, z, width, depth, height, mesh }
     this.lights = [];
     this.initLighting();
@@ -58,13 +59,14 @@ class CityEnvironment {
     moonLight.shadow.mapSize.width = 1024;
     moonLight.shadow.mapSize.height = 1024;
     moonLight.shadow.camera.near = 0.5;
-    moonLight.shadow.camera.far = 100;
-    const d = 30;
+    moonLight.shadow.camera.far = 110;
+    const d = 37; // v3.78 gate (32m) shadow frustum ke bahar tha -> kinare flicker
     moonLight.shadow.camera.left = -d;
     moonLight.shadow.camera.right = d;
     moonLight.shadow.camera.top = d;
     moonLight.shadow.camera.bottom = -d;
-    moonLight.shadow.bias = -0.0005;
+    moonLight.shadow.bias = -0.0002;
+    moonLight.shadow.normalBias = 0.06; // v3.78 shadow acne flicker fix
     this.scene.add(moonLight);
 
     // Street Lamps with warm sodium amber glows
@@ -236,13 +238,13 @@ class CityEnvironment {
     groundTexture.wrapS = THREE.RepeatWrapping;
     groundTexture.wrapT = THREE.RepeatWrapping;
     groundTexture.repeat.set(3.5, 3.5);
-    groundTexture.anisotropy = 8;
+    groundTexture.anisotropy = this._maxAniso;
 
     const groundGeo = new THREE.PlaneGeometry(80, 80);
     const groundMat = new THREE.MeshStandardMaterial({
       map: groundTexture,
       bumpMap: groundTexture,
-      bumpScale: 0.22,
+      bumpScale: 0.08, // v3.78 zyada bump camera move par shimmer karta tha
       roughness: 0.96,
       metalness: 0.0
     });
@@ -257,7 +259,7 @@ class CityEnvironment {
     slabTex.repeat.set(0.6, 0.6);
     slabTex.needsUpdate = true;
     const slabMat = new THREE.MeshStandardMaterial({
-      color: 0x20262f, bumpMap: slabTex, bumpScale: 0.15, roughness: 0.97
+      color: 0x20262f, bumpMap: slabTex, bumpScale: 0.06, roughness: 0.97
     });
     const slabGeo = new THREE.CylinderGeometry(1, 1.06, 0.06, 7);
     const slabs = new THREE.InstancedMesh(slabGeo, slabMat, 80);
@@ -267,8 +269,8 @@ class CityEnvironment {
       const x = (rnd() - 0.5) * 60, z = (rnd() - 0.5) * 60;
       if (Math.hypot(x, z) < 4.5) continue; // spawn saaf
       const sc = rr(0.45, 1.35);
-      dummy.position.set(x, rr(0.01, 0.05), z);
-      dummy.rotation.set(rr(-0.075, 0.075), rnd() * Math.PI, rr(-0.075, 0.075));
+      dummy.position.set(x, rr(0.035, 0.07), z); // v3.78
+      dummy.rotation.set(rr(-0.045, 0.045), rnd() * Math.PI, rr(-0.045, 0.045));
       dummy.scale.set(sc, rr(0.7, 1.5), sc * rr(0.65, 1.05));
       dummy.updateMatrix();
       slabs.setMatrixAt(placed++, dummy.matrix);
@@ -538,7 +540,7 @@ class CityEnvironment {
       const tex = new THREE.CanvasTexture(wc);
       tex.wrapS = THREE.RepeatWrapping;
       tex.repeat.set(3, 1);
-      tex.anisotropy = 8;
+      tex.anisotropy = this._maxAniso;
       return tex;
     };
     // teen halke alag variants taaki chaaron deewarein ek jaisi na lagein
@@ -547,7 +549,7 @@ class CityEnvironment {
       makeWallTex(777001, ['#4d545e', '#454e58', '#363e48']),
       makeWallTex(135791, ['#47525e', '#3f4a56', '#323b45'])
     ].map((tex) => new THREE.MeshStandardMaterial({
-      map: tex, bumpMap: tex, bumpScale: 0.12, roughness: 0.96, metalness: 0.02
+      map: tex, bumpMap: tex, bumpScale: 0.05, roughness: 0.96, metalness: 0.02
     }));
     let wallMatIdx = 0;
     const wallMat = wallMats[0];
@@ -558,7 +560,7 @@ class CityEnvironment {
     const brokenTex = makeWallTex(99173, ['#525e6b', '#47525f', '#39434f']);
     brokenTex.repeat.set(0.4, 1);
     const plainConcreteMat = new THREE.MeshStandardMaterial({
-      map: brokenTex, bumpMap: brokenTex, bumpScale: 0.18,
+      map: brokenTex, bumpMap: brokenTex, bumpScale: 0.07,
       color: 0xc9d2dc, roughness: 0.97, metalness: 0.02
     });
     const wallThickness = 1.5;
@@ -614,8 +616,8 @@ class CityEnvironment {
           // aage/peeche wale hisse deewaar se bilkul chipke (coplanar) the
           // isiliye z-fighting flicker hota tha. Ab 0.1 patla (dono taraf
           // halka dhansa hua toota kinara) aur neeche zameen me dhansa.
-          if (horiz) addBox(toothMat, 0.36, h + 0.12, wallThickness - 0.1, along, h / 2 - 0.06, fixed);
-          else addBox(toothMat, wallThickness - 0.1, h + 0.12, 0.36, fixed, h / 2 - 0.06, along);
+          if (horiz) addBox(toothMat, 0.36, h + 0.12, wallThickness - 0.22, along, h / 2 - 0.06, fixed);
+          else addBox(toothMat, wallThickness - 0.22, h + 0.12, 0.36, fixed, h / 2 - 0.06, along);
         });
         // rubble pile at breach foot (sides only, path centre clear)
         for (let i = 0; i < 7; i++) {
@@ -638,13 +640,13 @@ class CityEnvironment {
       // v3.77 gap ke upar tooti hui patti (lintel) + latke hue tukde:
       // pehle gap upar tak khula tha, upar se aasmaan/building dikhti thi.
       // Motai deewaar se kam hai taaki aage wala hissa chipka na ho.
-      if (horiz) addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.1, c, wallHeight - 0.34, fixed);
-      else addBox(plainConcreteMat, wallThickness - 0.1, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c);
+      if (horiz) addBox(plainConcreteMat, gapHalf * 2 + 0.9, 0.8, wallThickness - 0.22, c, wallHeight - 0.34, fixed);
+      else addBox(plainConcreteMat, wallThickness - 0.22, 0.8, gapHalf * 2 + 0.9, fixed, wallHeight - 0.34, c);
       for (const [off, hh] of [[-0.72, 0.55], [-0.25, 0.34], [0.3, 0.62], [0.78, 0.4]]) {
         const along = c + off;
         const y = wallHeight - 0.74 - hh / 2 + 0.06;
-        if (horiz) addBox(plainConcreteMat, 0.42, hh, wallThickness - 0.16, along, y, fixed);
-        else addBox(plainConcreteMat, wallThickness - 0.16, hh, 0.42, fixed, y, along);
+        if (horiz) addBox(plainConcreteMat, 0.42, hh, wallThickness - 0.226, along, y, fixed);
+        else addBox(plainConcreteMat, wallThickness - 0.226, hh, 0.42, fixed, y, along);
       }
       // v3.76 gap ke saamne malba + tedhi salaiyaan: player ko dekh ke
       // lage rasta band hai, bahar nahi nikal sakta. Beech me neeche
@@ -703,8 +705,8 @@ class CityEnvironment {
       // gufa ka farsh — kaala dabba (pehle patli plane zameen se 2cm upar
       // thi, gap ke saamne neeche flicker karti thi)
       const floor = horiz
-        ? addBox(caveMat, gapHalf * 2 + 0.9, 0.09, caveDepth, g.gx, 0.0, g.gz - g.iz * caveOut)
-        : addBox(caveMat, caveDepth, 0.09, gapHalf * 2 + 0.9, g.gx - g.ix * caveOut, 0.0, g.gz);
+        ? addBox(caveMat, gapHalf * 2 + 0.9, 0.09, caveDepth, g.gx, -0.025, g.gz - g.iz * caveOut)
+        : addBox(caveMat, caveDepth, 0.09, gapHalf * 2 + 0.9, g.gx - g.ix * caveOut, -0.025, g.gz);
       floor.castShadow = false; floor.receiveShadow = false;
       // invisible wall: player gate se bahar nahi (zombie ke liye khula)
       this.obstacles.push(horiz
@@ -744,7 +746,7 @@ class CityEnvironment {
     ctx.fillStyle = '#ffb703';
     ctx.fillText('BIOHAZARD LEVEL 5 // LETHAL FORCE AUTHORIZED', 256, 92);
 
-    const signTexture = new THREE.CanvasTexture(canvas);
+    const signTexture = new THREE.CanvasTexture(canvas); signTexture.anisotropy = this._maxAniso;
     const textPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(11.8, 2.0),
       new THREE.MeshBasicMaterial({ map: signTexture })
@@ -771,7 +773,7 @@ class CityEnvironment {
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       draw(c.getContext('2d'), w, h);
       const t = new THREE.CanvasTexture(c);
-      t.anisotropy = 4;
+      t.anisotropy = Math.min(8, this._maxAniso);
       return t;
     };
     const blotch = (g, w, h, n, cols, rMin, rMax, aMax) => {
@@ -904,7 +906,7 @@ class CityEnvironment {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 24),
         new THREE.MeshBasicMaterial({
           map: glowTex, transparent: true, opacity: 0.5, depthWrite: false,
-          blending: THREE.AdditiveBlending
+          blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
         }));
       disc.rotation.x = -Math.PI / 2; disc.rotation.z = rotY || 0;
       disc.position.set(x, 0.045, z);
@@ -1291,7 +1293,7 @@ class CityEnvironment {
         groundGlow(x, z, 1.65, 0, 1);
         // raakh / jala nishan drum ke chaaron taraf
         const ash = new THREE.Mesh(new THREE.CircleGeometry(rr(0.8, 1.05), 20),
-          new THREE.MeshBasicMaterial({ color: 0x0a0a0b, transparent: true, opacity: 0.62, depthWrite: false }));
+          new THREE.MeshBasicMaterial({ color: 0x0a0a0b, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
         ash.rotation.x = -Math.PI / 2; ash.position.set(x, 0.035, z);
         ash.renderOrder = 1; ash.userData.noShoot = true; this.scene.add(ash);
       }
@@ -1356,12 +1358,12 @@ class CityEnvironment {
     this.scene.add(rubble);
 
     // --- scorch decals on ground ---
-    const scorchMat = new THREE.MeshBasicMaterial({ color: 0x050506, transparent: true, opacity: 0.26, depthWrite: false });
+    const scorchMat = new THREE.MeshBasicMaterial({ color: 0x050506, transparent: true, opacity: 0.26, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); // v3.78 decal z-fight
     for (let i = 0; i < 10; i++) {
       const r = 0.9 + Math.random() * 1.7;
       const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 20), scorchMat);
       disc.rotation.x = -Math.PI / 2;
-      disc.position.set((Math.random() - 0.5) * 52, 0.03, (Math.random() - 0.5) * 52);
+      disc.position.set((Math.random() - 0.5) * 52, 0.04, (Math.random() - 0.5) * 52); disc.renderOrder = 1;
       disc.userData.noShoot = true;
       this.scene.add(disc);
     }
@@ -1906,9 +1908,9 @@ class CityEnvironment {
       tg.addColorStop(0, 'rgba(0,0,0,0.55)'); tg.addColorStop(1, 'rgba(0,0,0,0)');
       x.fillStyle = tg; x.fillRect(0, 0, W, 70);
       const map = new THREE.CanvasTexture(c);
-      map.encoding = THREE.sRGBEncoding;
+      map.encoding = THREE.sRGBEncoding; map.anisotropy = this._maxAniso;
       const emissiveMap = new THREE.CanvasTexture(e);
-      emissiveMap.encoding = THREE.sRGBEncoding;
+      emissiveMap.encoding = THREE.sRGBEncoding; emissiveMap.anisotropy = this._maxAniso;
       return { map, emissiveMap, fireWindows, litWindows, style };
     };
 

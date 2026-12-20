@@ -497,7 +497,7 @@ class OutbreakGame {
     this.scene.background = new THREE.Color(0x14100e);
     this.scene.fog = new THREE.FogExp2(0x14100e, 0.022);
 
-    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.2, 140);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 140); // v3.78 near 0.2->0.5 depth precision, FP me cycleCameraMode near ghata deta hai
     this.camera.position.set(0, this.camBaseHeight, this.camBaseOffsetZ);
     this.camera.lookAt(0, 0, 0);
     this.scene.add(this.camera); // Critical: ensures camera children (FPS weapon rig) render in scene!
@@ -550,13 +550,13 @@ class OutbreakGame {
   _qualitySpec(q) {
     const dpr = window.devicePixelRatio || 1;
     if (q === 'low') {
-      return { pixelRatio: 1.0, antialias: false, shadows: false, shadowSize: 1024, shadowType: THREE.PCFShadowMap };
+      return { pixelRatio: Math.min(dpr, 1.3), antialias: true, shadows: false, shadowSize: 1024, shadowType: THREE.PCFShadowMap }; // v3.78 AA on + halka PR: shimmer/flicker kam, shadows off se cost balance
     }
     if (q === 'high') {
-      return { pixelRatio: Math.min(dpr, 2), antialias: !this.isTouch, shadows: true, shadowSize: 2048, shadowType: this.isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap };
+      return { pixelRatio: Math.min(dpr, 2), antialias: true, shadows: true, shadowSize: 2048, shadowType: this.isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap };
     }
     // medium (default): the previous settings.
-    return { pixelRatio: this.isTouch ? 1.5 : Math.min(dpr, 1.5), antialias: !this.isTouch, shadows: true, shadowSize: 1024, shadowType: this.isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap };
+    return { pixelRatio: this.isTouch ? 1.5 : Math.min(dpr, 1.5), antialias: true, shadows: true, shadowSize: 1536, shadowType: this.isTouch ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap };
   }
 
   // Apply a quality level. Pixel ratio / shadows / shadow size apply
@@ -601,7 +601,7 @@ class OutbreakGame {
   }
 
   initEnvironment() {
-    this.environment = new CityEnvironment(this.scene);
+    this.environment = new CityEnvironment(this.scene, Math.min(16, this.renderer.capabilities.getMaxAnisotropy())); // v3.78 texture shimmer fix
   }
 
   initPlayer() {
@@ -1324,6 +1324,10 @@ class OutbreakGame {
     this.cameraModeIndex = (this.cameraModeIndex + 1) % this.cameraModes.length;
     const mode = this.cameraModes[this.cameraModeIndex];
 
+    // v3.78 depth precision: TP/TOP me near 0.5 (gate/wall flicker kam),
+    // FP me gun paas hai isiliye near 0.08.
+    this.camera.near = (mode === 'FIRST_PERSON') ? 0.08 : 0.5;
+    this.camera.updateProjectionMatrix();
     const modeTextEl = document.getElementById('camera-mode-text');
     // Touch HUD is icon-first: short 3-letter codes instead of the long label.
     const short = this.isTouch;
