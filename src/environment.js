@@ -438,7 +438,8 @@ class CityEnvironment {
     this.skyUniforms = {
       uFlash: { value: 0 },
       uTime: { value: 0 },
-      uBoltAz: { value: new THREE.Vector2(0, -1) }
+      uBoltAz: { value: new THREE.Vector2(0, -1) },
+      uBoltH: { value: 0.6 } // v3.66 bolt top ki unchai (sin elevation) — cloud glow wahi
     };
     const skyMat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -456,6 +457,7 @@ class CityEnvironment {
         uniform float uFlash;
         uniform float uTime;
         uniform vec2 uBoltAz;
+        uniform float uBoltH;
 
         float hash(vec3 p) {
           p = fract(p * 0.3183099 + vec3(0.1, 0.17, 0.13));
@@ -542,7 +544,9 @@ class CityEnvironment {
           float azDot = max(dot(horizDir, uBoltAz), 0.0);
           float azGlow = pow(azDot, 2.5);
           float azCore = pow(azDot, 10.0);
-          float hBand = exp(-pow((h - 0.26) / 0.24, 2.0));
+          // v3.66: glow band bolt ke top par (baadalon ke andar jahan
+          // se bijli nikalti hai), purana 0.26 bahut neeche tha.
+          float hBand = exp(-pow((h - uBoltH) / 0.26, 2.0));
           float flashHere = uFlash * (0.35 + 0.85 * azGlow);
           cloudCol += vec3(0.30, 0.34, 0.48) * flashHere * (0.35 + 0.65 * density);
           cloudCol += vec3(0.62, 0.68, 0.90) * uFlash * azCore * hBand * (0.25 + 0.95 * density);
@@ -609,44 +613,91 @@ class CityEnvironment {
     const roll = Math.random();
     const tier = roll < 0.60 ? 'far' : roll < 0.90 ? 'mid' : 'near';
     this._boltTier = tier;
-    // v3.65 (Zakariya: bijli ab bhi map ke paas girti lag rahi):
-    // tiers visually saaf alag — FAR horizon ke bilkul paas, chhoti
-    // unchai (topY 15-19), patli lakeer, map se door zameen par;
-    // NEAR map ke paas side, unchi moti tez. MID beech me.
+    // v3.65 tiers visually saaf alag — FAR horizon ke bilkul paas
+    // patli lakeer, NEAR map ke paas unchi moti tez, MID beech me.
+    // v3.66 (Zakariya: bijli aasmaan ke ekdum upar se nikalti nahi
+    // dikh rahi, hawa me float karti hai, map ke just thoda upar
+    // height se shuru hoti hai): topY bahut uncha — bolt ka top
+    // baadalon ke ANDAR ghusa hua (far ~35-40deg unchai par, frame
+    // ke upar tak), top dikhta hi nahi, lakeer baadalon se nikal
+    // kar door zameen tak aati hai. Distance tiers waisi hi.
     const T = {
-      far:  { rad: 87 + Math.random() * 2,  topY: 15 + Math.random() * 4, botY: 0,
+      far:  { rad: 87 + Math.random() * 2,  topY: 62 + Math.random() * 10, botY: 0,
               core: 0.10, inner: 0.28, glow: 0.60, glowOp: 0.08, flash: 0.45 },
-      mid:  { rad: 72 + Math.random() * 6,  topY: 24 + Math.random() * 5, botY: 0,
+      mid:  { rad: 72 + Math.random() * 6,  topY: 66 + Math.random() * 10, botY: 0,
               core: 0.24, inner: 0.62, glow: 1.30, glowOp: 0.11, flash: 0.85 },
-      near: { rad: 44 + Math.random() * 10, topY: 34 + Math.random() * 7, botY: 0,
+      near: { rad: 44 + Math.random() * 10, topY: 70 + Math.random() * 12, botY: 0,
               core: 0.50, inner: 1.25, glow: 2.30, glowOp: 0.14, flash: 1.20 }
     }[tier];
     this._flashScale = T.flash;
     const rad = T.rad;
-    if (this.skyUniforms) this.skyUniforms.uBoltAz.value.set(Math.cos(ang), Math.sin(ang));
-    const cx = cam ? cam.position.x : 0, cz = cam ? cam.position.z : 0;
-    const top = new THREE.Vector3(cx + Math.cos(ang) * rad, T.topY, cz + Math.sin(ang) * rad);
-    const bottom = new THREE.Vector3(
-      top.x + (Math.random() - 0.5) * 6, T.botY,
-      top.z + (Math.random() - 0.5) * 8);
-    const segs = 18;
-    const pts = [];
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      const p = top.clone().lerp(bottom, t);
-      if (i > 0 && i < segs) {
-        const jitter = 2.6 * Math.sin(t * Math.PI); // v3.62 door bolt, patli saaf lakeer
-        p.x += (Math.random() - 0.5) * jitter * 2;
-        p.z += (Math.random() - 0.5) * jitter * 2;
-      }
-      pts.push(p);
+    if (this.skyUniforms) {
+      this.skyUniforms.uBoltAz.value.set(Math.cos(ang), Math.sin(ang));
+      // Cloud-glow band bolt top ki unchai par (sin of elevation).
+      this.skyUniforms.uBoltH.value = T.topY / Math.hypot(rad, T.topY);
     }
-    const ribbon = (points, width, opacity) => {
+    const cx = cam ? cam.position.x : 0, cz = cam ? cam.position.z : 0;
+    // v3.66 CLOUD-TO-CLOUD (Zakariya: har bijli neeche nahi girti,
+    // kuch baadalon ke beech kadakti hain): ~1/3 strikes zameen tak
+    // nahi jaati — aasmaan me ek baadal se dusre tak tedhi lakeer,
+    // dono sire baadalon me ghule hue, andar chamak ke saath.
+    const c2c = Math.random() < 0.32;
+    this._boltC2C = c2c;
+    const segs = 26; // v3.66 lambi bolt (baadalon se zameen tak)
+    const pts = [];
+    if (c2c) {
+      const radC = tier === 'near' ? 52 + Math.random() * 8 : 76 + Math.random() * 10;
+      const spread = 0.34 + Math.random() * 0.28;
+      const y0 = 56 + Math.random() * 16, y1 = 56 + Math.random() * 16;
+      const sag = -7 + Math.random() * 9;
+      if (this.skyUniforms) {
+        const yAvg = (y0 + y1) / 2;
+        this.skyUniforms.uBoltH.value = yAvg / Math.hypot(radC, yAvg);
+      }
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const a = ang - spread + spread * 2 * t;
+        const p = new THREE.Vector3(
+          cx + Math.cos(a) * radC,
+          y0 + (y1 - y0) * t + Math.sin(t * Math.PI) * sag,
+          cz + Math.sin(a) * radC);
+        if (i > 0 && i < segs) {
+          const jitter = 2.6 * Math.sin(t * Math.PI);
+          p.x += (Math.random() - 0.5) * jitter * 2;
+          p.y += (Math.random() - 0.5) * jitter * 1.6;
+          p.z += (Math.random() - 0.5) * jitter * 2;
+        }
+        pts.push(p);
+      }
+    } else {
+      const top = new THREE.Vector3(cx + Math.cos(ang) * rad, T.topY, cz + Math.sin(ang) * rad);
+      const bottom = new THREE.Vector3(
+        top.x + (Math.random() - 0.5) * 6, T.botY,
+        top.z + (Math.random() - 0.5) * 8);
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = top.clone().lerp(bottom, t);
+        if (i > 0 && i < segs) {
+          const jitter = 3.4 * Math.sin(t * Math.PI); // v3.66 lambi bolt par tedhi-medhi lakeer
+          p.x += (Math.random() - 0.5) * jitter * 2;
+          p.z += (Math.random() - 0.5) * jitter * 2;
+        }
+        pts.push(p);
+      }
+    }
+    const ribbon = (points, width, opacity, endFade) => {
       const pos = [];
       const idx = [];
       const side = new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang));
       points.forEach((p, i) => {
-        const w = width * (1 - (i / points.length) * 0.55);
+        // v3.66: top baadalon me ghulta hua (width top par ~0) —
+        // kata hua kinara/float wala look nahi, lakeer cloud se
+        // nikalti hui lagti hai.
+        let topFade = Math.min(1, i / (points.length * 0.30));
+        // Cloud-to-cloud: dusra sira bhi baadal me ghulta hua.
+        if (endFade) topFade = Math.min(topFade,
+          (points.length - 1 - i) / (points.length * 0.30));
+        const w = width * (1 - (i / points.length) * 0.55) * (0.02 + 0.98 * Math.max(0, topFade));
         pos.push(p.x - side.x * w, p.y, p.z - side.z * w);
         pos.push(p.x + side.x * w, p.y, p.z + side.z * w);
         if (i > 0) {
@@ -671,18 +722,19 @@ class CityEnvironment {
     // v3.64: saaf lakeer — blur/glow sheath bahut kam, tier ke hisaab
     // se width (door patli, paas moti).
     this._boltMats = [
-      ribbon(pts, T.core, 1.0),
-      ribbon(pts, T.inner, 0.65),
-      ribbon(pts, T.glow, T.glowOp)
+      ribbon(pts, T.core, 1.0, c2c),
+      ribbon(pts, T.inner, 0.65, c2c),
+      ribbon(pts, T.glow, T.glowOp, c2c)
     ];
     // 2-3 branches splitting off the main channel.
     const branches = 2 + (Math.random() < 0.6 ? 1 : 0);
     for (let b = 0; b < branches; b++) {
-      const startIdx = 3 + Math.floor(Math.random() * 7);
+      const startIdx = 6 + Math.floor(Math.random() * 11); // v3.66 lambi bolt ke beech se
       const start = pts[startIdx].clone();
       const bpts = [start];
       const dir = new THREE.Vector3((Math.random() - 0.5) * 1.6, -1, (Math.random() - 0.5) * 1.6);
-      const blen = 5 + Math.floor(Math.random() * 4);
+      const blen = c2c ? 3 + Math.floor(Math.random() * 3)
+        : 5 + Math.floor(Math.random() * 4); // c2c branches chhoti, zameen ki taraf nahi
       let cur = start.clone();
       for (let i = 1; i <= blen; i++) {
         cur = cur.clone().add(dir.clone().multiplyScalar(2.0 + Math.random() * 1.4));
@@ -705,12 +757,15 @@ class CityEnvironment {
     // v3.64: garaj ka delay doori ke hisaab se — paas turant kadak,
     // door der se goonj (asli toofan jaisa mel).
     const tier = this._boltTier || 'far';
-    const delay = tier === 'near' ? 80 + Math.random() * 170
+    // Cloud-to-cloud upar door kadakti hai — goonj der se, kadak nahi.
+    const delay = this._boltC2C ? 800 + Math.random() * 900
+      : tier === 'near' ? 80 + Math.random() * 170
       : tier === 'mid' ? 700 + Math.random() * 500
       : 1400 + Math.random() * 800;
+    const soundTier = this._boltC2C && tier === 'near' ? 'mid' : tier;
     setTimeout(() => {
       if (window.soundEngine && window.soundEngine.playThunder) {
-        window.soundEngine.playThunder(tier);
+        window.soundEngine.playThunder(soundTier);
       }
     }, delay);
   }
