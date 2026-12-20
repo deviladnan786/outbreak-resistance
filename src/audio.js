@@ -75,23 +75,38 @@ class SoundEngine {
   }
 
   initOnInteraction() {
+    // v3.52 mobile: keep retrying unlock on EVERY gesture until the
+    // context is actually running (old code removed listeners after the
+    // first tap even if resume() was rejected/pending -> music never
+    // started on some phones). touchstart/touchend included: iOS Safari
+    // pointerdown alone is unreliable for audio unlock.
     const unlock = () => {
       if (!this.ctx) {
         this.ensureContext();
-        // Menu theme only on the menu. v3.43: NO background music /
-        // ambient groan loop in game — only per-zombie voices + SFX.
         if (!window.game || !window.game._matchStarted) this.startMenuMusic();
         else this.stopMenuMusic(0.2);
       }
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume();
+      if (!this.ctx) return;
+      const kick = () => {
+        if (this.ctx.state !== 'running') return;
+        for (const ev of ['pointerdown','touchstart','touchend','click','keydown'])
+          window.removeEventListener(ev, unlock);
+        // Match already started but music never began (unlock was late):
+        // start it now, fade-in handled in startGameMusic.
+        if (window.game && window.game._matchStarted && !this._music) this.startGameMusic();
+      };
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        const p = this.ctx.resume();
+        if (p && p.then) p.then(kick).catch(() => {});
       }
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
+      kick();
     };
-
-    window.addEventListener('pointerdown', unlock);
-    window.addEventListener('keydown', unlock);
+    for (const ev of ['pointerdown','touchstart','touchend','click','keydown'])
+      window.addEventListener(ev, unlock, { passive: true });
+    // Returning from background / screen lock suspends iOS audio.
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    });
   }
 
   // Fetch + decode every real sample. Failures are silent (synth fallback).
@@ -132,11 +147,14 @@ class SoundEngine {
   // ================================================================
   startGameMusic() {
     if (!this.ctx) this.ensureContext();
+    if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     if (!this.ctx || this._music) { if (this._music) this.setMusicState('tension', true); return; }
     const files = { tension: 'assets/audio/music_tension.mp3', battle: 'assets/audio/music_battle.mp3', boss: 'assets/audio/music_boss.mp3' };
     this._music = { tracks: {}, state: 'tension', since: 0, master: null };
     const master = this.ctx.createGain();
-    master.gain.setValueAtTime(this.enabled ? 0.22 : 0, this.ctx.currentTime); // v3.45 files LUFS-normalized -14, master low under voices/gun
+    // v3.52: fade IN smoothly over ~2.5s (no sudden start).
+    master.gain.setValueAtTime(0, this.ctx.currentTime);
+    master.gain.linearRampToValueAtTime(this.enabled ? 0.22 : 0, this.ctx.currentTime + 2.5);
     master.connect(this.masterGain);
     this._music.master = master;
     for (const [name, url] of Object.entries(files)) {
@@ -149,10 +167,15 @@ class SoundEngine {
         this._music.tracks[name] = { src, gain: g };
       };
       if (this._musicBuffers[name]) start(this._musicBuffers[name]);
-      else fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-        .then(b => this.ctx.decodeAudioData(b))
-        .then(buf => { this._musicBuffers[name] = buf; start(buf); })
-        .catch(() => {});
+      else {
+        // v3.52: retry music fetch/decode up to 4x (mobile network stalls
+        // silently killed music before).
+        const attempt = (n) => fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+          .then(b => this.ctx.decodeAudioData(b))
+          .then(buf => { this._musicBuffers[name] = buf; start(buf); })
+          .catch(() => { if (n < 4 && this._music) setTimeout(() => attempt(n + 1), 1500 * n); });
+        attempt(1);
+      }
     }
   }
   setMusicState(state, force) {

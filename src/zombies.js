@@ -529,18 +529,8 @@ class Zombie {
     }
     this.mixer.timeScale = 1;
     this.playClip(this.cfg.chase, 0.25);
-    // v3.44 — CONTACT SHADOW: soft dark disc under the zombie so it
-    // reads planted on the ground even where the moon shadow is faint.
-    // Counter-scaled like the hitbox; follows via scene root (x/z only,
-    // y pinned just above ground in update()).
-    const shGeo = new THREE.CircleGeometry(this.cfg.radius * 1.15, 20);
-    const shMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false });
-    this._contactShadow = new THREE.Mesh(shGeo, shMat);
-    this._contactShadow.rotation.x = -Math.PI / 2;
-    this._contactShadow.scale.set(this._invScale, this._invScale, 1);
-    this._contactShadow.position.set(0, 0.02 * this._invScale, 0);
-    this._contactShadow.renderOrder = 1;
-    this.scene.add(this._contactShadow);
+    // v3.52: contact-shadow disc REMOVED (Zakariya: circle shadow nahi
+    // chahiye) — sirf body ki asli shadow, player jaisi.
     // BOSS SPOT ROAR + ENRAGE (v3.22b): the skeleton roars when he
     // SPOTS the player (within ~15m, in his forward arc) — NOT on
     // spawn. _spotRoared makes it once per boss. If he walks ~6s
@@ -930,13 +920,6 @@ class Zombie {
       this.scene.position.y = prevY + (lift - prevY) * Math.min(1, dt * 6); // v3.45 gentler bob
     }
     if (this._crawlHitSlowT > 0) this._crawlHitSlowT -= dt;
-    if (this._contactShadow) {
-      // Pin disc to ground (counter the body lift), stretch when crawling.
-      this._contactShadow.position.y = (0.02 - this.scene.position.y) * this._invScale;
-      const stretch = this.crawling ? 1.7 : 1;
-      this._contactShadow.scale.set(this._invScale, this._invScale * stretch, 1);
-      this._contactShadow.material.opacity = this.state === 'dying' ? 0.25 : 0.42;
-    }
 
     // Attack cooldown ticks down so swings have a readable gap.
     if (this.attackCooldown > 0) this.attackCooldown -= dt;
@@ -1356,7 +1339,8 @@ class ZombieManager {
           for (const m of mats) {
             const s = spec[m.name];
             if (!s) continue;
-            if (s.map && loaded[s.map]) m.map = loaded[s.map];
+            if (s.map && loaded[s.map]) { loaded[s.map].encoding = THREE.sRGBEncoding; m.map = loaded[s.map]; if (m.color) m.color.setHex(0xffffff); }
+            else if (s.map && m.color) m.color.setHex(0x5a5f52); // v3.52 fallback: grey-green, never white
             if (s.normalMap && loaded[s.normalMap]) m.normalMap = loaded[s.normalMap];
             m.needsUpdate = true;
           }
@@ -1368,13 +1352,19 @@ class ZombieManager {
       // v3.35: watchdog — a stalled texture must time out (then the
       // template finishes without it) instead of deadlocking the whole
       // template load, which would freeze the % forever.
-      loadWithTimeout(texLoader, 'assets/zombies/fbx/tex/' + u, (tex) => {
+      loadWithTimeout(texLoader, 'assets/zombies/fbx/tex/' + u + '?v=352', (tex) => {
         loaded[u] = tex;
         if (--remaining === 0) finish();
       }, (err) => {
         console.error('[Zombies] Failed to load texture', u, err);
+        // v3.52: keep retrying missing zombie textures every 8s until
+        // they land (white zombie heals mid-match, no refresh needed).
+        const retry = () => loadWithTimeout(texLoader, 'assets/zombies/fbx/tex/' + u + '?v=352&r=' + Date.now(), (tex2) => {
+          loaded[u] = tex2; finish();
+        }, () => setTimeout(retry, 8000), { timeoutMs: 15000, retries: 1 });
+        setTimeout(retry, 8000);
         if (--remaining === 0) finish();
-      }, { timeoutMs: 15000, retries: 1 });
+      }, { timeoutMs: 15000, retries: 2 });
     }
   }
 

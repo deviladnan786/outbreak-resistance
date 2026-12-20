@@ -990,7 +990,7 @@ class PlayerOperator {
     // only turns white (map * color) once the diffuse actually arrives;
     // every texture retries 3x before giving up.
     const leonMaterial = new THREE.MeshStandardMaterial({
-      color: 0x6e4a2e, // jacket-brown fallback — never pure black
+      color: 0x4a4238, // v3.52 neutral dark fallback — never orange/white/black
       roughness: 0.75,
       metalness: 0.15
     });
@@ -1006,7 +1006,7 @@ class PlayerOperator {
     // Leon permanently orange. (Leon materials/colours are NOT changed
     // here — diagnosis proved they are correct as-is.)
     const LEON_TEX = [
-      { key: 'diffuse', url: 'assets/leon_diffuse.webp', assign: (tex) => {
+      { key: 'diffuse', url: 'assets/leon_diffuse.webp?v=352', assign: (tex) => {
         // v3.29 sRGB FIX: the old line `if (diffMap.colorSpace !== undefined)
         // diffMap.colorSpace = THREE.SRGBColorSpace` is dead code in r128
         // (Texture has no colorSpace until r152) — the diffuse was sampled
@@ -1046,7 +1046,7 @@ class PlayerOperator {
       const missing = specs.filter((s) => !this._leonTexLoaded[s.key]);
       if (missing.length === 0) { clearInterval(this._leonTexRetryTimer); this._leonTexRetryTimer = null; return; }
       for (const spec of missing) loadLeonTex(spec);
-    }, 15000);
+    }, 6000); // v3.52 faster heal
 
     const setupLeonCharacter = (character) => {
       // v3.35: a late GLB success (from an abandoned attempt) must not
@@ -2881,7 +2881,9 @@ class PlayerOperator {
 
     // Sprint & Stamina
     const shiftHeld = input.keys['ShiftLeft'] || input.keys['ShiftRight'];
-    if (shiftHeld && isMoving && !this.isAiming && !this.staminaDepleted && this.stamina > 5 && !fullBodyStuntActive) {
+    // v3.52: UNLIMITED sprint (Zakariya) — no stamina drain/limit.
+    this.stamina = 100; this.staminaDepleted = false;
+    if (shiftHeld && isMoving && !this.isAiming && !fullBodyStuntActive) {
       this.isSprinting = true;
       this.stamina -= this.staminaDrain * delta;
       if (this.stamina <= 0) {

@@ -936,27 +936,46 @@ class OutbreakGame {
       setTimeout(() => { input.keys[code] = false; }, ms);
     };
     const bindBtn = (action, down, up) => {
-      const btn = document.querySelector(`#touch-buttons [data-action="${action}"]`);
-      if (!btn) return;
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        try { btn.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
-        btn.classList.add('active');
-        down();
+      // v3.52: bind ALL buttons with the action (two FIRE buttons L+R).
+      const btns = document.querySelectorAll(`#touch-buttons [data-action="${action}"]`);
+      btns.forEach((btn) => {
+        const pointers = new Set();
+        const press = (id) => {
+          if (pointers.has(id)) return;
+          pointers.add(id);
+          btn.classList.add('active');
+          down();
+        };
+        const release = (id) => {
+          if (!pointers.delete(id)) return;
+          if (pointers.size === 0) { btn.classList.remove('active'); if (up) up(); }
+        };
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          try { btn.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
+          press(e.pointerId);
+        }, { passive: false });
+        // touchstart fallback: some Android browsers delay/drop pointerdown
+        // on rapid taps — firing must start on the FIRST tap, every time.
+        btn.addEventListener('touchstart', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          for (const t of e.changedTouches) press('t' + t.identifier);
+        }, { passive: false });
+        btn.addEventListener('pointerup', (e) => release(e.pointerId));
+        btn.addEventListener('pointercancel', (e) => release(e.pointerId));
+        btn.addEventListener('lostpointercapture', (e) => release(e.pointerId));
+        btn.addEventListener('touchend', (e) => { e.preventDefault(); for (const t of e.changedTouches) release('t' + t.identifier); }, { passive: false });
+        btn.addEventListener('touchcancel', (e) => { for (const t of e.changedTouches) release('t' + t.identifier); });
+        btn.addEventListener('contextmenu', (e) => e.preventDefault());
       });
-      const release = (e) => {
-        if (!btn.classList.contains('active')) return;
-        btn.classList.remove('active');
-        if (up) up();
-      };
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('lostpointercapture', release);
-      btn.addEventListener('contextmenu', (e) => e.preventDefault());
     };
+    // v3.52: fire held-count across BOTH fire buttons; releasing one
+    // finger never stops firing while the other is held. Tap = instant
+    // first shot (fireTimer zeroed), hold = continuous auto fire.
+    let fireHeld = 0;
     bindBtn('fire',
-      () => { input.mouseLeftHeld = true; },
-      () => { input.mouseLeftHeld = false; });
+      () => { fireHeld++; input.mouseLeftHeld = true; if (self.player) self.player.fireTimer = 0; },
+      () => { fireHeld = Math.max(0, fireHeld - 1); if (fireHeld === 0) input.mouseLeftHeld = false; });
     bindBtn('aim',
       () => { input.mouseRightHeld = true; },
       () => { input.mouseRightHeld = false; });
@@ -1385,7 +1404,7 @@ class OutbreakGame {
         targetLookAt.z + this.camCurrentOffsetZ
       );
 
-      this.camera.position.lerp(desiredPos, Math.min(1, 10.0 * delta));
+      this.camera.position.lerp(desiredPos, 1 - Math.exp(-10.0 * delta)); // v3.52 frame-rate independent damp
       this.camera.lookAt(targetLookAt.x, this.player.position.y + 0.6, targetLookAt.z);
     }
 
@@ -1428,7 +1447,7 @@ class OutbreakGame {
       }
 
       const camLerpRate = 18.0;
-      this.camera.position.lerp(camPos, Math.min(1, camLerpRate * delta));
+      this.camera.position.lerp(camPos, 1 - Math.exp(-camLerpRate * delta)); // v3.52 no sprint stepping
       const lookTarget = this.camera.position.clone().add(forward.clone().multiplyScalar(20));
       this.camera.lookAt(lookTarget);
     }
@@ -1525,7 +1544,12 @@ class OutbreakGame {
   animate() {
     requestAnimationFrame(() => this.animate());
 
-    const rawDelta = Math.min(this.clock.getDelta(), 0.1);
+    // v3.52 sprint jitter fix: smooth delta (mobile frame times swing
+    // 8-40ms; raw delta made player/camera step aage-peeche at sprint).
+    const rawDt = Math.min(this.clock.getDelta(), 0.05);
+    this._smoothDt = this._smoothDt === undefined ? rawDt
+      : this._smoothDt + (rawDt - this._smoothDt) * 0.35;
+    const rawDelta = Math.min(this._smoothDt, 0.05);
     const timeScale = (this.player && typeof this.player.timeScale === 'number') ? this.player.timeScale : 1.0;
     const delta = rawDelta * timeScale;
     const time = this.clock.getElapsedTime();
