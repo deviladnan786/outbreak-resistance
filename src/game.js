@@ -329,13 +329,15 @@ class OutbreakGame {
       return Math.min(p, 1);
     };
     const allLoaded = () => {
-      const zm = this.zombieManager;
-      // v3.53: textures are part of the gate — match starts only when
-      // Leon's textures AND wave-1 zombie textures are actually in
-      // (grey zombie / orange Leon can no longer spawn).
-      const leonTexOk = !this.player || !this.player.leonTexPending || !this.player.leonTexPending();
-      return !!(zm && zm.loaded && zm.wave1TexturesReady && zm.wave1TexturesReady() &&
-        (!this.player || this.player.isSurvivorLoaded) && leonTexOk);
+      // v3.57 SLOW-NETWORK GATE: match starts on the ESSENTIAL set —
+      // Leon (+diffuse), at least one textured zombie type, core clips.
+      // Everything else streams in background; a slow phone no longer
+      // waits for ~25MB before playing. Spawn stays gated per-type on
+      // textures, so no grey zombie can appear.
+      return coreAssetsLoaded() &&
+        !!(this.player && this.player.actions &&
+          (this.player.actions['runFwd'] || this.player.actions['rifleRun']) &&
+          this.player.actions['idleAiming']);
     };
     // v3.20 SMOOTH LOADER: drive the displayed % on requestAnimationFrame
     // (the bar only repaints on rAF anyway) with faster easing (0.25) plus
@@ -359,7 +361,11 @@ class OutbreakGame {
       // v3.35: loading label — WHAT is stuck, not just a frozen %.
       if (itemEl) {
         const item = currentLoadItem();
-        if (item !== lastItem) { itemEl.textContent = item; lastItem = item; }
+        const st = window.__loadStats || {};
+        const speedTxt = st.speedKbps ? ' · ' + st.speedKbps + ' kbps' : '';
+        const mbTxt = st.bytes ? ' · ' + (st.bytes / 1048576).toFixed(1) + ' MB' : '';
+        const fullItem = item + speedTxt + mbTxt;
+        if (fullItem !== lastItem) { itemEl.textContent = fullItem; lastItem = fullItem; }
       }
       // v3.22: the match AUTO-STARTS when the display reads 100% (no
       // second START tap — the menu START was the gesture). beginMatch
@@ -410,7 +416,10 @@ class OutbreakGame {
       failsafeCount++;
       if (allLoaded()) {
         this._loadingRush = true;
-      } else if (failsafeCount >= 3) {
+      } else if (failsafeCount >= 3 &&
+          !(window.__loadStats && Date.now() - window.__loadStats.lastAt < 45000)) {
+        // v3.57: bytes still flowing on a slow network = keep waiting
+        // (status line shows speed), never a false CONNECTION ISSUE.
         // v3.35: the failsafe must NOT start a broken match. Only force
         // it when the minimum-viable set is in (Leon + a zombie type +
         // core clips); otherwise the player gets the retry state, not a
@@ -436,8 +445,8 @@ class OutbreakGame {
     this.scene = new THREE.Scene();
     // v3.55: deep blue-black night (not pure black) — matches the sky
     // dome gradient horizon in environment.js initSky().
-    this.scene.background = new THREE.Color(0x0a1220);
-    this.scene.fog = new THREE.FogExp2(0x0a1220, 0.022);
+    this.scene.background = new THREE.Color(0x14100e);
+    this.scene.fog = new THREE.FogExp2(0x14100e, 0.022);
 
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.2, 140);
     this.camera.position.set(0, this.camBaseHeight, this.camBaseOffsetZ);

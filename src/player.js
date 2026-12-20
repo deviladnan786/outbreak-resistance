@@ -1325,6 +1325,9 @@ class PlayerOperator {
     // (locomotion, aim/shoot, reload, hit, death) and loads at match
     // start. fadeToAction falls back if a stunt clip is missing.
     const STUNT_ANIM_KEYS = new Set(['wallRunLeft', 'wallRunRight', 'wallFlip', 'flyingKick', 'jumpForward', 'jumpBackward']);
+    // v3.57: only these gate match start on slow networks; all other
+    // Leon clips stream in background (loadStuntAnims after start).
+    const ESSENTIAL_ANIM_KEYS = new Set(['idleAiming', 'runFwd', 'walkFwd', 'sprintFwd', 'rifleFire']);
     // v3.35: watchdog — a stalled clip must time out + retry (15 s per
     // attempt, 3 attempts), not hang forever. A missing clip is a
     // T-pose / fallback risk (v3.27), so the retry matters here most.
@@ -1457,7 +1460,7 @@ class PlayerOperator {
       );
     };
     for (const [key, path] of Object.entries(animMap)) {
-      if (deferredOnly ? !STUNT_ANIM_KEYS.has(key) : STUNT_ANIM_KEYS.has(key)) continue;
+      if (deferredOnly ? ESSENTIAL_ANIM_KEYS.has(key) : !ESSENTIAL_ANIM_KEYS.has(key)) continue;
       loadOneAnim(key, path);
     }
   }

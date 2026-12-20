@@ -59,46 +59,81 @@
 // re-invocation is busted.
 let _loadBustSeq = 0;
 const _loadFailedUrls = new Set();
+// v3.57 SLOW-NETWORK LOADING: stall-based timeout (progress resets the
+// timer — a 500KB file on 100kbps legitimately takes ~40s and must NOT
+// be killed at 15s), max 4 concurrent downloads (slow links choke on
+// 35 parallel requests), essential-first priority queue, live byte stats
+// for the loading screen. Low-spec phones skip normal maps.
+window.__lowSpec = (navigator.hardwareConcurrency || 8) <= 4 ||
+  (navigator.deviceMemory || 8) <= 4 ||
+  /Android|iPhone|iPad/i.test(navigator.userAgent || '');
+window.__loadStats = { bytes: 0, lastAt: Date.now(), speedKbps: 0, active: 0 };
+const _loadQueue = [];
+let _loadActive = 0;
+function _pumpLoadQueue() {
+  _loadQueue.sort((a, b) => a.priority - b.priority);
+  while (_loadActive < 4 && _loadQueue.length) {
+    const job = _loadQueue.shift();
+    _loadActive++; window.__loadStats.active = _loadActive;
+    job.run(() => { _loadActive--; window.__loadStats.active = _loadActive; _pumpLoadQueue(); });
+  }
+}
 function loadWithTimeout(loader, url, onLoad, onError, opts) {
-  const timeoutMs = (opts && opts.timeoutMs) || 15000;
+  const stallMs = Math.max((opts && opts.timeoutMs) || 15000, 30000);
   const maxAttempts = (opts && opts.retries != null) ? opts.retries + 1 : 3;
+  const priority = (opts && opts.priority != null) ? opts.priority : 1;
   let attempt = 0;
   const failedBefore = _loadFailedUrls.has(url);
   const bustId = ++_loadBustSeq;
-  const failAttempt = (err) => {
+  const failAttempt = (err, done) => {
     if (attempt < maxAttempts) {
       const delay = 2000 * attempt;
       console.warn('[Load] ' + url + ' failed (attempt ' + attempt + '/' + maxAttempts + '), retrying in ' + (delay / 1000) + 's');
-      setTimeout(tryOnce, delay);
+      setTimeout(() => tryOnce(done), delay);
     } else {
       console.warn('[Load] ' + url + ' failed after ' + maxAttempts + ' attempts — giving up');
-      _loadFailedUrls.add(url); // a later re-invocation must bust the url
-      onError(err);
+      _loadFailedUrls.add(url);
+      done(); onError(err);
     }
   };
-  const tryOnce = () => {
+  const tryOnce = (done) => {
     attempt++;
     let settled = false;
-    // Distinct url per attempt AND per call (see the cache-buster note
-    // above) — without it a hung fetch is silently reused and the retry
-    // never actually re-fetches.
+    let lastLoaded = 0;
     const needBust = attempt > 1 || failedBefore;
     const fetchUrl = needBust
       ? url + (url.indexOf('?') === -1 ? '?' : '&') + 'r=' + bustId + '_' + attempt
       : url;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      console.warn('[Load] TIMEOUT ' + url + ' (attempt ' + attempt + '/' + maxAttempts + ': no response in ' + (timeoutMs / 1000) + 's)');
-      failAttempt(new Error('load timeout after ' + timeoutMs + 'ms: ' + url));
-    }, timeoutMs);
+    let timer = null;
+    const armStall = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        console.warn('[Load] STALL ' + url + ' (attempt ' + attempt + '/' + maxAttempts + ': no bytes for ' + (stallMs / 1000) + 's)');
+        failAttempt(new Error('load stall: ' + url), done);
+      }, stallMs);
+    };
+    armStall();
     loader.load(fetchUrl,
-      (res) => { if (settled) return; settled = true; clearTimeout(timer); onLoad(res); },
-      undefined,
-      (err) => { if (settled) return; settled = true; clearTimeout(timer); failAttempt(err); }
+      (res) => { if (settled) return; settled = true; clearTimeout(timer); done(); onLoad(res); },
+      (ev) => {
+        if (settled || !ev) return;
+        armStall(); // bytes are flowing — never kill a slow download
+        if (ev.loaded > lastLoaded) {
+          const delta = ev.loaded - lastLoaded; lastLoaded = ev.loaded;
+          const st = window.__loadStats, now = Date.now();
+          const dt = Math.max(now - st.lastAt, 1) / 1000;
+          st.bytes += delta;
+          st.speedKbps = Math.round((st.speedKbps * 0.7) + ((delta * 8 / 1000 / dt) * 0.3));
+          st.lastAt = now;
+        }
+      },
+      (err) => { if (settled) return; settled = true; clearTimeout(timer); failAttempt(err, done); }
     );
   };
-  tryOnce();
+  _loadQueue.push({ priority, run: (done) => tryOnce(done) });
+  _pumpLoadQueue();
 }
 
 const ZOMBIE_TYPES = {
@@ -316,7 +351,12 @@ const DEFERRED_TYPES = ['parasite', 'skeleton', 'romero'];
 // builds for EVERY zombie as the crawl-attack fallback, and 'walk',
 // which the boss now uses as his chase clip (loaded at match start).
 const DEFERRED_CLIPS = new Set(['hit_feral', 'death_feral', 'slam', 'sweep', 'roar', 'death_brute', 'kip_up', 'jump']);
-const WAVE1_CLIPS = Object.keys(ZOMBIE_CLIPS).filter((c) => !DEFERRED_CLIPS.has(c));
+// v3.57: only chase/attack/death/hit for wave-1 types gate the match
+// start; every other clip streams in background after gameplayStart.
+const ESSENTIAL_CLIPS = ['walk_revenant', 'attack_revenant', 'death_revenant',
+  'crawl_revenant', 'walk_drunk', 'walk_creeping', 'attack', 'death_shambler', 'hit_shambler'];
+const WAVE1_CLIPS = ESSENTIAL_CLIPS;
+const BACKGROUND_CLIPS = Object.keys(ZOMBIE_CLIPS).filter((c) => !ESSENTIAL_CLIPS.includes(c));
 
 // Mixed waves — never a single type. Shamblers from wave 1, the fast
 // parasite joins wave 2, the skeleton boss joins wave 3.
@@ -1263,7 +1303,7 @@ class ZombieManager {
     if (this._deferredStarted) return;
     this._deferredStarted = true;
     this._preloadTextures(DEFERRED_TYPES);
-    this._loadSet(DEFERRED_TYPES, [...DEFERRED_CLIPS], () => {
+    this._loadSet(DEFERRED_TYPES, BACKGROUND_CLIPS, () => {
       this.deferredLoaded = true;
       console.log('[Zombies] Deferred characters + clips loaded (FBX runtime).');
       // Re-run the bone filter now that all 5 shared templates exist,
@@ -1281,7 +1321,7 @@ class ZombieManager {
     const urls = new Set();
     for (const k of typeKeys) for (const sp of Object.values(ZOMBIE_TEX[k] || {})) {
       if (sp.map) urls.add(sp.map);
-      if (sp.normalMap) urls.add(sp.normalMap);
+      if (sp.normalMap && !window.__lowSpec) urls.add(sp.normalMap);
     }
     return [...urls];
   }
@@ -1356,7 +1396,7 @@ class ZombieManager {
     const url = 'assets/zombies/fbx/tex/' + file;
     const attempt = (n) => new Promise((resolve, reject) => {
       const img = new Image();
-      const timer = setTimeout(() => { img.src = ''; reject(new Error('texture timeout ' + url)); }, 20000);
+      const timer = setTimeout(() => { img.src = ''; reject(new Error('texture timeout ' + url)); }, 90000);
       img.onload = () => {
         clearTimeout(timer);
         const done = () => {
@@ -1395,7 +1435,7 @@ class ZombieManager {
               const sp = spec[m.name];
               if (!sp) continue;
               if (sp.map && loaded[sp.map]) { loaded[sp.map].encoding = THREE.sRGBEncoding; m.map = loaded[sp.map]; if (m.color) m.color.setHex(0xffffff); }
-              if (sp.normalMap && loaded[sp.normalMap]) m.normalMap = loaded[sp.normalMap];
+              if (sp.normalMap && loaded[sp.normalMap] && !window.__lowSpec) m.normalMap = loaded[sp.normalMap];
               m.needsUpdate = true;
             }
           }
