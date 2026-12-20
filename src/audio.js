@@ -685,56 +685,105 @@ class SoundEngine {
     noise.start();
   }
 
-  // v3.61: REAL thunder, FULL volume (Zakariya: garaj naturally bahut
-  // tez hoti hai, clearly sunai de, music ke upar). Sharp crack +
-  // deep rumble + sub. Master 0.35 + compressor clip se bachata hai.
+  // v3.62: HD thunder (Zakariya: aur HD, baad me goonjta rahe,
+  // precisely). Door ki bijli: pehle halki kadak, phir gehra rumble
+  // jo 5-6s tak goonjta hai — synthesized convolution reverb tail
+  // (exponential-decay noise IR) + multi-layer brown/pink rumble +
+  // sub. Full volume, music ke upar, compressor clip se bachata hai.
   playThunder() {
     if (!this.ctx || !this.enabled) return;
-    const now = this.ctx.currentTime;
-    const dur = 3.6;
-    const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < data.length; i++) {
-      const white = Math.random() * 2 - 1;
-      last = (last + 0.02 * white) / 1.02; // brown-ish
-      data[i] = last * 3.2;
-    }
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(900, now);
-    lp.frequency.exponentialRampToValueAtTime(75, now + dur);
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(1.5, now + 0.12);
-    gain.gain.setValueAtTime(1.5, now + 0.7);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    src.connect(lp); lp.connect(gain); gain.connect(this.masterGain);
-    src.start(now); src.stop(now + dur);
-    // Sharp crack on top (bijli ki kadak).
-    const crackBuf = this.ctx.createBuffer(1, this.ctx.sampleRate * 0.4, this.ctx.sampleRate);
+    const ctx = this.ctx, now = ctx.currentTime;
+    const dur = 6.0;
+    // Master thunder bus -> compressor-friendly gain.
+    // v3.62 HEAD-CLEAN: bus 8ms fade-in — koi click/hiss pehle nahi,
+    // seedha kadak se shuru.
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(0.0001, now);
+    bus.gain.linearRampToValueAtTime(1.0, now + 0.008);
+    bus.connect(this.masterGain);
+    // Convolution reverb: 4.5s decaying noise IR = pahado/sheher me
+    // goonjti garaj. Wet mix sirf rumble par, crack dry+saaf.
+    let verb = null, verbGain = null;
+    try {
+      verb = ctx.createConvolver();
+      const irLen = Math.floor(ctx.sampleRate * 4.5);
+      const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        let lpState = 0;
+        for (let i = 0; i < irLen; i++) {
+          const t = i / irLen;
+          const white = Math.random() * 2 - 1;
+          lpState += 0.08 * (white - lpState); // dark tail, no hiss
+          const headFade = Math.min(1, i / (ctx.sampleRate * 0.03)); // IR head fade, pre-hiss nahi
+          d[i] = lpState * Math.pow(1 - t, 2.6) * 2.4 * headFade;
+        }
+      }
+      verb.buffer = ir;
+      verbGain = ctx.createGain(); verbGain.gain.value = 0.7;
+      verb.connect(verbGain); verbGain.connect(bus);
+    } catch (e) { verb = null; }
+    // Layered rumble: brown noise, slow swell, long decay, do
+    // rolling peaks (asli garaj ek saath nahi, lehar me aati hai).
+    const mkRumble = (startAt, peak, lpFrom, lpTo, len) => {
+      const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * len), ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let last = 0, pink = 0;
+      for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.02 * white) / 1.02;
+        pink += 0.05 * (white - pink);
+        data[i] = last * 3.4 + pink * 0.55;
+      }
+      const src = ctx.createBufferSource(); src.buffer = buffer;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.4;
+      lp.frequency.setValueAtTime(lpFrom, startAt);
+      lp.frequency.exponentialRampToValueAtTime(lpTo, startAt + len);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(peak, startAt + 0.10); // body kadak ke saath, pehle hiss nahi
+      gain.gain.exponentialRampToValueAtTime(Math.max(peak * 0.45, 0.0002), startAt + len * 0.55);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + len);
+      src.connect(lp); lp.connect(gain);
+      gain.connect(bus);
+      if (verb) gain.connect(verb); // goonj
+      src.start(startAt); src.stop(startAt + len);
+    };
+    mkRumble(now, 1.45, 750, 60, dur);             // main body (kam hiss)
+    mkRumble(now + 0.55, 0.85, 650, 45, dur - 0.8); // dusri lehar
+    mkRumble(now + 1.6, 0.45, 380, 38, dur - 2.0);  // door ki goonj
+    // Kadak (crack): door hai isliye tez cheekh nahi, saaf snap.
+    const crackBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.5), ctx.sampleRate);
     const cd = crackBuf.getChannelData(0);
-    for (let i = 0; i < cd.length; i++) cd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / cd.length, 2.2);
-    const crack = this.ctx.createBufferSource(); crack.buffer = crackBuf;
-    const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 700;
-    const cGain = this.ctx.createGain();
-    cGain.gain.setValueAtTime(1.1, now);
+    // v3.62: crack safed noise nahi ('chh' hiss wahi tha) — lowpassed
+    // noise + 6ms attack fade buffer ke andar, saaf kadak.
+    let cLp = 0;
+    const attackSamples = Math.floor(ctx.sampleRate * 0.006);
+    for (let i = 0; i < cd.length; i++) {
+      cLp += 0.18 * ((Math.random() * 2 - 1) - cLp);
+      const atk = i < attackSamples ? i / attackSamples : 1;
+      cd[i] = cLp * 2.6 * atk * Math.pow(1 - i / cd.length, 2.0);
+    }
+    const crack = ctx.createBufferSource(); crack.buffer = crackBuf;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
+    bp.frequency.value = 850; bp.Q.value = 0.5;
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.0001, now);
+    cGain.gain.linearRampToValueAtTime(0.7, now + 0.010);
     cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
-    crack.connect(hp); hp.connect(cGain); cGain.connect(this.masterGain);
+    crack.connect(bp); bp.connect(cGain); cGain.connect(bus);
+    if (verb) cGain.connect(verb);
     crack.start(now);
-    // Sub rumble underneath.
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(48, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 2.2);
-    const oGain = this.ctx.createGain();
+    // Sub-bass thump jo seene me mehsoos ho, lambi tail ke saath.
+    const osc = ctx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(52, now);
+    osc.frequency.exponentialRampToValueAtTime(30, now + 3.4);
+    const oGain = ctx.createGain();
     oGain.gain.setValueAtTime(0.0001, now);
-    oGain.gain.exponentialRampToValueAtTime(0.35, now + 0.25);
-    oGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
-    osc.connect(oGain); oGain.connect(this.masterGain);
-    osc.start(now); osc.stop(now + 2.7);
+    oGain.gain.exponentialRampToValueAtTime(0.42, now + 0.3);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
+    osc.connect(oGain); oGain.connect(bus);
+    osc.start(now); osc.stop(now + 4.3);
   }
 
   // Realistic Multi-Stage Weapon Reload Foley

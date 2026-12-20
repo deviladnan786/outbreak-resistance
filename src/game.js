@@ -168,6 +168,10 @@ class OutbreakGame {
   _beginMatchLoad() {
     if (this._matchLoadStarted) return;
     this._matchLoadStarted = true;
+    // v3.62: loading screen par naye bg downloads hold — chal rahe
+    // downloads khatm hokar yahin parse honge, gate backlog-zero par
+    // khulega. Baki match me cache, parse wave-break par.
+    window.__loadingGateHold = true;
     // v3.59: each loader isolated — a crash in one must never block
     // the others or the progress screen (that was the stuck-0% bug).
     try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] player loader crashed', e); }
@@ -217,7 +221,8 @@ class OutbreakGame {
     }
     // Deferred loads run in the background during wave 1 (after
     // gameplayStart, so they don't count toward the initial download).
-    window.__bgLoadNotBefore = Date.now() + 10000; // v3.60: idle/combat parse gate + 1-at-a-time protects gameplay
+    window.__loadingGateHold = false; // v3.62: bg downloads resume (async cache); parse sirf wave-break par
+    if (window.__pumpLoadQueue) window.__pumpLoadQueue();
     if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad();
     if (this.player && this.player.loadStuntAnims) this.player.loadStuntAnims();
     this.notify('MISSION START: DEFEND QUARANTINE SECTOR 04');
@@ -285,6 +290,9 @@ class OutbreakGame {
         const pending = zm.wave1PendingNames();
         if (pending.length) return 'LOADING: ' + pending[0].toUpperCase();
       }
+      if (window.__parseStats && window.__parseStats.queued > 0) {
+        return 'FINALIZING ANIMATIONS (' + window.__parseStats.queued + ')…';
+      }
       return 'FINALIZING…';
     };
     // v3.35 MINIMUM-VIABLE-SET: a match needs Leon + at least one zombie
@@ -348,6 +356,8 @@ class OutbreakGame {
         const total = zm.wave1Total();
         p += 0.55 * (total ? zm.wave1LoadedCount() / total : 0);
       }
+      // v3.62: parse backlog bacha hai to % 97 par ruke — honest.
+      if (window.__parseStats && window.__parseStats.queued > 0) p = Math.min(p, 0.97);
       return Math.min(p, 0.99);
     };
     const allLoaded = () => {
@@ -359,7 +369,10 @@ class OutbreakGame {
       return coreAssetsLoaded() &&
         !!(this.player && this.player.actions &&
           (this.player.actions['runFwd'] || this.player.actions['rifleRun']) &&
-          this.player.actions['idleAiming']);
+          this.player.actions['idleAiming']) &&
+        // v3.62 honest gate: downloaded-but-unparsed backlog zero ho
+        // tabhi match — warna wahi parse match ke beech lag banega.
+        !(window.__parseStats && window.__parseStats.queued > 0);
     };
     // v3.20 SMOOTH LOADER: drive the displayed % on requestAnimationFrame
     // (the bar only repaints on rAF anyway) with faster easing (0.25) plus
@@ -447,6 +460,8 @@ class OutbreakGame {
         // core clips); otherwise the player gets the retry state, not a
         // degraded match with no zombies or no Leon.
         if (minViableLoaded()) {
+          window.__loadingGateHold = false;
+          if (window.__pumpLoadQueue) window.__pumpLoadQueue();
           this._loadingDone = true;
           setProgress(targetProgress());
           if (tip) tip.textContent = 'ALL SYSTEMS READY';

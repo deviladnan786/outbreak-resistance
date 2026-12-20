@@ -72,42 +72,61 @@ const _loadQueue = [];
 let _loadActive = 0;
 let _bgActive = 0;
 let _lastBgStart = 0;
-// v3.60 BG-LAG FIX: frame-time EMA + combat check gate background
-// FBX parsing. Download is async and harmless; PARSE blocks the main
-// thread, so bg files are fetched first and parsed only in an idle,
-// non-combat window, one file at a time with a gap between files.
-let _frameEma = 16;
-(function _frameWatch(prev) {
-  requestAnimationFrame((now) => {
-    if (prev) _frameEma = _frameEma * 0.9 + Math.min(now - prev, 100) * 0.1;
-    _frameWatch(now);
-  });
-})(0);
-function _combatBusy() {
+// v3.62 ZERO-LAG PARSE GATE (Zakariya: match ke beech download start
+// hone par lag phir se). Root cause v3.60/61: _idleForParse 20s baad
+// FORCE parse kar deta tha chahe combat chal raha ho, aur zombie 12m
+// se door ho to bhi parse match ke beech hota tha — wahi jhatka tha.
+// Ab sakht niyam: FBX/GLB parse SIRF menu/loading screen, pause, ya
+// wave-clear break par. Match ke dauraan sirf async download hota hai
+// (bytes cache me), parse agle break/menu tak queue me rukta hai.
+// Koi force-timeout nahi. Parse ek-ek karke, ek frame me ek hi.
+window.__parseStats = { queued: 0, parsed: 0, parsedInActiveMatch: 0, cachedDownloads: 0 };
+function _parseWindowOpen() {
   const g = window.game;
-  if (!g || !g._matchStarted || g.isPaused) return false;
-  if (g.input && g.input.mouseLeftHeld) return true;
-  const zm = g.zombieManager, pl = g.player;
-  if (zm && pl && zm.zombies) {
-    for (const z of zm.zombies) {
-      if (!z.alive) continue;
-      const dx = z.scene.position.x - pl.position.x;
-      const dz = z.scene.position.z - pl.position.z;
-      if (dx * dx + dz * dz < 144) return true; // zombie within 12m
-    }
+  if (!g || !g._matchStarted || g.isPaused) return true; // menu / loading / pause
+  const zm = g.zombieManager;
+  // Wave-clear break only (wave>=1: match-start wala 3s initial break
+  // NAHI — player chal raha hota hai, wahan bhi lag mehsoos hota hai).
+  return !!(zm && zm.breakActive && zm.wave >= 1 &&
+    zm.zombies.length === 0 && zm.toSpawn.length === 0);
+}
+window.__parseWindowOpen = _parseWindowOpen;
+const _parseQueue = [];
+let _parsePumpScheduled = false;
+function _pumpParseQueue() {
+  _parsePumpScheduled = false;
+  if (!_parseQueue.length) return;
+  if (!_parseWindowOpen()) { // match chal raha hai — break tak ruko
+    _parsePumpScheduled = true;
+    setTimeout(_pumpParseQueue, 400);
+    return;
   }
-  return false;
+  const cb = _parseQueue.shift();
+  window.__parseStats.queued = _parseQueue.length;
+  const g = window.game;
+  if (g && g._matchStarted && !g.isPaused &&
+      !(g.zombieManager && g.zombieManager.breakActive)) {
+    window.__parseStats.parsedInActiveMatch++; // hona hi nahi chahiye
+  }
+  window.__parseStats.parsed++;
+  cb();
+  if (_parseQueue.length && !_parsePumpScheduled) {
+    _parsePumpScheduled = true;
+    // Ek-ek karke parse; break me frame ko saans mile (50ms gap),
+    // menu/loading par bina ruke backlog saaf ho.
+    const inMatch = !!(g && g._matchStarted);
+    setTimeout(_pumpParseQueue, inMatch ? 50 : 0);
+  }
 }
 function _idleForParse(cb) {
-  const started = Date.now();
-  const attempt = () => {
-    const waitedTooLong = Date.now() - started > 20000;
-    if (waitedTooLong || (!_combatBusy() && _frameEma < 34)) { cb(); return; }
-    setTimeout(attempt, 600);
-  };
-  if (window.requestIdleCallback) requestIdleCallback(attempt, { timeout: 1500 });
-  else setTimeout(attempt, 50);
+  _parseQueue.push(cb);
+  window.__parseStats.queued = _parseQueue.length;
+  if (!_parsePumpScheduled) {
+    _parsePumpScheduled = true;
+    setTimeout(_pumpParseQueue, 0);
+  }
 }
+window.__pumpLoadQueue = () => _pumpLoadQueue();
 function _pumpLoadQueue() {
   _loadQueue.sort((a, b) => a.priority - b.priority);
   while (_loadActive < 6 && _loadQueue.length) { // v3.61 parallel downloads
@@ -116,13 +135,15 @@ function _pumpLoadQueue() {
     // match start), never run while essential jobs are queued, and
     // run max 2 at a time.
     const head = _loadQueue[0];
-    if (head.priority >= 5) {
-      const waitMs = (window.__bgLoadNotBefore || 0) - Date.now();
-      if (waitMs > 0) { setTimeout(_pumpLoadQueue, Math.min(waitMs, 5000)); return; }
-      // v3.61: background DOWNLOADS parallel (4) — pending/atkna band.
-      // Parse ab bhi idle/combat gate par 1-at-a-time hota hai, download
-      // async hai isliye lag nahi aata.
-      if (_bgActive >= 4) return;
+    if (head.priority >= 4) { // 4=Leon deferred, 5=zombie bg
+      // v3.62: loading screen ke dauraan naye background downloads
+      // shuru nahi hote — jo chal rahe hain wo khatm hokar parse honge
+      // (gate unke parse backlog ke zero hone ka wait karta hai), baki
+      // match me async cache honge. Isse loading bounded rehti hai.
+      if (window.__loadingGateHold) return;
+      // Background DOWNLOADS parallel (4), match me bhi — download
+      // async hai, parse gate alag se band hai, lag nahi aata.
+      if (head.priority >= 5 && _bgActive >= 4) return;
     }
     const job = _loadQueue.shift();
     const isBg = job.priority >= 5;
@@ -171,8 +192,13 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
       }, stallMs);
     };
     armStall();
-    // v3.60: background FBX = fetch (async) -> parse in idle window.
-    if (priority >= 5 && loader.parse && /\.fbx(\?|$)/i.test(url)) {
+    // v3.62: HAR FBX/GLB = fetch (async download/cache) -> parse SIRF
+    // parse-window me (menu/loading/pause/wave-break). Background
+    // texture bhi pehle blob-cache, phir window me decode/upload.
+    const isFbx = loader.parse && /\.fbx(\?|$)/i.test(url);
+    const isGlb = loader.parse && /\.glb(\?|$)/i.test(url);
+    const isBgTex = priority >= 5 && /\.(webp|png|jpe?g)(\?|$)/i.test(url);
+    if (isFbx || isGlb || isBgTex) {
       fetch(fetchUrl).then(async (resp) => {
         if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + url);
         const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
@@ -199,13 +225,37 @@ function loadWithTimeout(loader, url, onLoad, onError, opts) {
           buf = await resp.arrayBuffer();
         }
         if (settled) return;
+        // Download complete = bytes cache me. Stall timer band — parse
+        // queue me break tak ruk sakta hai, ye fail nahi hai.
+        clearTimeout(timer);
+        window.__parseStats.cachedDownloads++;
+        // v3.62: download slot yahin free — parse queue me ruki file
+        // baki downloads ko nahi rokegi; match me cache banta rahega.
+        done();
+        const noop = () => {};
         _idleForParse(() => {
           if (settled) return;
-          settled = true; clearTimeout(timer);
+          if (isBgTex) {
+            const objUrl = URL.createObjectURL(new Blob([buf]));
+            loader.load(objUrl,
+              (res) => { if (settled) return; settled = true; URL.revokeObjectURL(objUrl); onLoad(res); },
+              undefined,
+              (err) => { if (settled) return; settled = true; URL.revokeObjectURL(objUrl); failAttempt(err, noop); });
+            return;
+          }
+          settled = true;
+          if (isGlb) { // GLTFLoader.parse(data, path, onLoad, onError)
+            try {
+              loader.parse(buf, fetchUrl.replace(/[^/]*$/, ''),
+                (res) => { onLoad(res); },
+                (err) => failAttempt(err, noop));
+            } catch (e) { failAttempt(e, noop); }
+            return;
+          }
           let res;
           try { res = loader.parse(buf, fetchUrl.replace(/[^/]*$/, '')); }
-          catch (e) { failAttempt(e, done); return; }
-          done(); onLoad(res);
+          catch (e) { failAttempt(e, noop); return; }
+          onLoad(res);
         });
       }).catch((err) => {
         if (settled) return;
@@ -1868,7 +1918,10 @@ class ZombieManager {
     // a single frame. The clone renders hidden (y=-60) through the
     // normal render loop, then is removed and the type marked ready.
     this._warmTick = (this._warmTick || 0) + dt;
-    if (this._warmQueue.length > 0 && this._warmTick >= 0.75) {
+    // v3.62: warm-up (clone + shader compile) bhi match ke beech nahi —
+    // sirf parse-window (menu/loading/pause/wave-break) me.
+    if (this._warmQueue.length > 0 && this._warmTick >= 0.75 &&
+        (!window.__parseWindowOpen || window.__parseWindowOpen())) {
       this._warmTick = 0;
       const key = this._warmQueue.shift();
       const tpl = this.templates[key];
@@ -1927,6 +1980,18 @@ class ZombieManager {
     }
     if (this.breakActive && this.loaded) {
       this.breakTimer -= dt;
+      // v3.62: wave-break hi parse window hai — agar downloaded files
+      // ka parse/warm backlog bacha hai to break thoda hold karo
+      // (max ~25s), taaki agli wave ke type ready hokar aayein aur
+      // parse match ke beech kabhi na ho.
+      const parseBacklog = (window.__parseStats && window.__parseStats.queued) || 0;
+      if (this.wave >= 1 && this.breakTimer <= 0.2 &&
+          (parseBacklog > 0 || this._warmQueue.length > 0 || this._warmPending.length > 0)) {
+        this._breakHoldT = (this._breakHoldT || 0) + dt;
+        if (this._breakHoldT < 25) this.breakTimer = 0.2;
+      } else {
+        this._breakHoldT = 0;
+      }
       if (this.breakTimer <= 0) {
         this.startWave(this.wave + 1);
       }

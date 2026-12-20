@@ -1456,7 +1456,7 @@ class PlayerOperator {
         (err) => {
           console.warn(`[Player] Failed to load anim ${key} from ${path} after retries:`, err);
         },
-        { timeoutMs: 15000, retries: 2, priority: deferredOnly ? 5 : 2 } // v3.59 deferred Leon clips = background
+        { timeoutMs: 15000, retries: 2, priority: deferredOnly ? 4 : 2 } // v3.62 Leon deferred clips zombie-bg se pehle (ADS/directional), parse gate phir bhi
       );
     };
     for (const [key, path] of Object.entries(animMap)) {

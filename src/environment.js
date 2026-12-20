@@ -537,8 +537,8 @@ class CityEnvironment {
           // inside the cloud layer, plus a general sky lift.
           float azGlow = pow(max(dot(horizDir, uBoltAz), 0.0), 2.5);
           float flashHere = uFlash * (0.35 + 0.85 * azGlow);
-          cloudCol += vec3(0.45, 0.50, 0.68) * flashHere * (0.35 + 0.65 * density);
-          col += vec3(0.32, 0.37, 0.55) * flashHere * (0.25 + 0.75 * pow(1.0 - h, 2.0));
+          cloudCol += vec3(0.30, 0.34, 0.48) * flashHere * (0.35 + 0.65 * density);
+          col += vec3(0.20, 0.24, 0.38) * flashHere * (0.25 + 0.75 * pow(1.0 - h, 2.0));
 
           // Moon sits behind clouds: cloud density covers it.
           col += moonCol * (1.0 - density * 0.88);
@@ -589,22 +589,24 @@ class CityEnvironment {
     if (cam) {
       const fwd = new THREE.Vector3();
       cam.getWorldDirection(fwd);
-      ang = Math.atan2(fwd.z, fwd.x) + (Math.random() - 0.5) * 1.5;
+      ang = Math.atan2(fwd.z, fwd.x) + (Math.random() - 0.5) * 0.9; // v3.62 door bolt frame me dikhe
     }
-    const rad = 70 + Math.random() * 12;
+    const rad = 86 + Math.random() * 10; // v3.62: door horizon par (dome r90 ke andar), map par girti na lage
     if (this.skyUniforms) this.skyUniforms.uBoltAz.value.set(Math.cos(ang), Math.sin(ang));
     const cx = cam ? cam.position.x : 0, cz = cam ? cam.position.z : 0;
-    const top = new THREE.Vector3(cx + Math.cos(ang) * rad, 62 + Math.random() * 10, cz + Math.sin(ang) * rad);
+    // v3.62: bolt aasmaan me door — upar baadalon se horizon ke peeche
+    // tak, zameen/map ko chhuti hui nahi dikhegi.
+    const top = new THREE.Vector3(cx + Math.cos(ang) * rad, 33 + Math.random() * 6, cz + Math.sin(ang) * rad);
     const bottom = new THREE.Vector3(
-      top.x + (Math.random() - 0.5) * 12, 4 + Math.random() * 6,
-      top.z + (Math.random() - 0.5) * 12);
+      top.x + (Math.random() - 0.5) * 6, 13 + Math.random() * 4,
+      top.z + (Math.random() - 0.5) * 8);
     const segs = 18;
     const pts = [];
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       const p = top.clone().lerp(bottom, t);
       if (i > 0 && i < segs) {
-        const jitter = 4.2 * Math.sin(t * Math.PI);
+        const jitter = 2.6 * Math.sin(t * Math.PI); // v3.62 door bolt, patli saaf lakeer
         p.x += (Math.random() - 0.5) * jitter * 2;
         p.z += (Math.random() - 0.5) * jitter * 2;
       }
@@ -638,9 +640,9 @@ class CityEnvironment {
       return mat;
     };
     this._boltMats = [
-      ribbon(pts, 0.26, 1.0),   // white-hot core
-      ribbon(pts, 0.85, 0.8),   // bright inner channel
-      ribbon(pts, 2.6, 0.22)    // wide glow sheath
+      ribbon(pts, 0.34, 1.0),   // white-hot core (door se bhi saaf)
+      ribbon(pts, 1.0, 0.75),   // bright inner channel
+      ribbon(pts, 2.8, 0.20)    // wide glow sheath
     ];
     // 2-3 branches splitting off the main channel.
     const branches = 2 + (Math.random() < 0.6 ? 1 : 0);
@@ -652,7 +654,7 @@ class CityEnvironment {
       const blen = 5 + Math.floor(Math.random() * 4);
       let cur = start.clone();
       for (let i = 1; i <= blen; i++) {
-        cur = cur.clone().add(dir.clone().multiplyScalar(3.4 + Math.random() * 2.4));
+        cur = cur.clone().add(dir.clone().multiplyScalar(2.0 + Math.random() * 1.4));
         cur.x += (Math.random() - 0.5) * 2.4;
         cur.z += (Math.random() - 0.5) * 2.4;
         bpts.push(cur.clone());
@@ -669,7 +671,7 @@ class CityEnvironment {
     const seq = [[0, 1.0], [0.14, 0.45], [0.26, 1.0], [0.48, 0.55], [0.66, 0.9], [0.92, 0.35], [1.25, 0.0]];
     this._flashSeq = seq;
     this._flashStart = this._skyTime;
-    const delay = 350 + Math.random() * 900; // v3.61 paas ka toofan, garaj jaldi+tez
+    const delay = 900 + Math.random() * 1400; // v3.62 door ki bijli — garaj der se, goonjti hui
     setTimeout(() => {
       if (window.soundEngine && window.soundEngine.playThunder) {
         window.soundEngine.playThunder();
@@ -717,10 +719,11 @@ class CityEnvironment {
     if (this._boltMats && this._boltGroup.visible) {
       this._boltMats.forEach((m, i) => { m.opacity = this._boltBaseOpacity[i] * flash; });
     }
-    // Flash lights shader clouds + sky (uFlash/uBoltAz) and the map:
-    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 1.7;
-    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 2.1;
-    if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 2.8;
+    // v3.62: flash zyada aasmaan/baadalon par (shader uFlash), map par
+    // halka — door ki bijli hai, map ekdum safed nahi hoga.
+    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 0.55;
+    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 0.8;
+    if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 1.0;
   }
 
   initAtmosphereParticles() {
