@@ -535,10 +535,20 @@ class CityEnvironment {
 
           // Lightning flash: strongest around the bolt azimuth and
           // inside the cloud layer, plus a general sky lift.
-          float azGlow = pow(max(dot(horizDir, uBoltAz), 0.0), 2.5);
+          // v3.64 (Zakariya): baadalon ke ANDAR chamak — bolt ke
+          // aas-paas clouds internally light up (tight bright core
+          // around the strike, density-weighted so thick cloud glows
+          // most), phir flash seq ke saath andhera wapas.
+          float azDot = max(dot(horizDir, uBoltAz), 0.0);
+          float azGlow = pow(azDot, 2.5);
+          float azCore = pow(azDot, 10.0);
+          float hBand = exp(-pow((h - 0.26) / 0.24, 2.0));
           float flashHere = uFlash * (0.35 + 0.85 * azGlow);
           cloudCol += vec3(0.30, 0.34, 0.48) * flashHere * (0.35 + 0.65 * density);
+          cloudCol += vec3(0.62, 0.68, 0.90) * uFlash * azCore * hBand * (0.25 + 0.95 * density);
+          cloudCol += vec3(0.38, 0.43, 0.62) * uFlash * azGlow * hBand * density * 0.8;
           col += vec3(0.20, 0.24, 0.38) * flashHere * (0.25 + 0.75 * pow(1.0 - h, 2.0));
+          col += vec3(0.30, 0.35, 0.55) * uFlash * azCore * hBand;
 
           // Moon sits behind clouds: cloud density covers it.
           col += moonCol * (1.0 - density * 0.88);
@@ -591,14 +601,29 @@ class CityEnvironment {
       cam.getWorldDirection(fwd);
       ang = Math.atan2(fwd.z, fwd.x) + (Math.random() - 0.5) * 0.9; // v3.62 door bolt frame me dikhe
     }
-    const rad = 86 + Math.random() * 10; // v3.62: door horizon par (dome r90 ke andar), map par girti na lage
+    // v3.64 DISTANCE TIERS (Zakariya approved plan): zyadatar door,
+    // kabhi beech, bahut kam paas. Bolt hamesha baadalon se shuru
+    // hokar door zameen/horizon tak — map ke just upar se nahi.
+    // Door = patli halki lakeer + der se goonj; paas = moti tez
+    // lakeer + turant kadak. Sound tier bhi yahi decide hota hai.
+    const roll = Math.random();
+    const tier = roll < 0.60 ? 'far' : roll < 0.90 ? 'mid' : 'near';
+    this._boltTier = tier;
+    const T = {
+      far:  { rad: 86 + Math.random() * 3,  topY: 38 + Math.random() * 6, botY: 2 + Math.random() * 4,
+              core: 0.16, inner: 0.42, glow: 0.95, glowOp: 0.10, flash: 0.55 },
+      mid:  { rad: 78 + Math.random() * 6,  topY: 36 + Math.random() * 6, botY: 0 + Math.random() * 3,
+              core: 0.26, inner: 0.68, glow: 1.45, glowOp: 0.12, flash: 0.85 },
+      near: { rad: 62 + Math.random() * 10, topY: 34 + Math.random() * 6, botY: 0,
+              core: 0.44, inner: 1.10, glow: 2.10, glowOp: 0.14, flash: 1.20 }
+    }[tier];
+    this._flashScale = T.flash;
+    const rad = T.rad;
     if (this.skyUniforms) this.skyUniforms.uBoltAz.value.set(Math.cos(ang), Math.sin(ang));
     const cx = cam ? cam.position.x : 0, cz = cam ? cam.position.z : 0;
-    // v3.62: bolt aasmaan me door — upar baadalon se horizon ke peeche
-    // tak, zameen/map ko chhuti hui nahi dikhegi.
-    const top = new THREE.Vector3(cx + Math.cos(ang) * rad, 33 + Math.random() * 6, cz + Math.sin(ang) * rad);
+    const top = new THREE.Vector3(cx + Math.cos(ang) * rad, T.topY, cz + Math.sin(ang) * rad);
     const bottom = new THREE.Vector3(
-      top.x + (Math.random() - 0.5) * 6, 13 + Math.random() * 4,
+      top.x + (Math.random() - 0.5) * 6, T.botY,
       top.z + (Math.random() - 0.5) * 8);
     const segs = 18;
     const pts = [];
@@ -639,10 +664,12 @@ class CityEnvironment {
       this._boltGroup.add(mesh);
       return mat;
     };
+    // v3.64: saaf lakeer — blur/glow sheath bahut kam, tier ke hisaab
+    // se width (door patli, paas moti).
     this._boltMats = [
-      ribbon(pts, 0.34, 1.0),   // white-hot core (door se bhi saaf)
-      ribbon(pts, 1.0, 0.75),   // bright inner channel
-      ribbon(pts, 2.8, 0.20)    // wide glow sheath
+      ribbon(pts, T.core, 1.0),
+      ribbon(pts, T.inner, 0.65),
+      ribbon(pts, T.glow, T.glowOp)
     ];
     // 2-3 branches splitting off the main channel.
     const branches = 2 + (Math.random() < 0.6 ? 1 : 0);
@@ -659,8 +686,8 @@ class CityEnvironment {
         cur.z += (Math.random() - 0.5) * 2.4;
         bpts.push(cur.clone());
       }
-      this._boltMats.push(ribbon(bpts, 0.4, 0.9));
-      this._boltMats.push(ribbon(bpts, 1.3, 0.2));
+      this._boltMats.push(ribbon(bpts, T.core * 0.8, 0.85));
+      this._boltMats.push(ribbon(bpts, T.inner * 0.9, 0.10));
     }
     this._boltBaseOpacity = this._boltMats.map(m => m.opacity);
   }
@@ -671,10 +698,15 @@ class CityEnvironment {
     const seq = [[0, 1.0], [0.14, 0.45], [0.26, 1.0], [0.48, 0.55], [0.66, 0.9], [0.92, 0.35], [1.25, 0.0]];
     this._flashSeq = seq;
     this._flashStart = this._skyTime;
-    const delay = 250 + Math.random() * 450; // v3.63 garaj zyada der se nahi (250-700ms)
+    // v3.64: garaj ka delay doori ke hisaab se — paas turant kadak,
+    // door der se goonj (asli toofan jaisa mel).
+    const tier = this._boltTier || 'far';
+    const delay = tier === 'near' ? 80 + Math.random() * 170
+      : tier === 'mid' ? 700 + Math.random() * 500
+      : 1400 + Math.random() * 800;
     setTimeout(() => {
       if (window.soundEngine && window.soundEngine.playThunder) {
-        window.soundEngine.playThunder();
+        window.soundEngine.playThunder(tier);
       }
     }, delay);
   }
@@ -715,15 +747,15 @@ class CityEnvironment {
       this._nextLightning = this._skyTime + gap;
     }
 
-    this.skyUniforms.uFlash.value = flash;
+    // v3.64: flash ki taakat bhi tier se — door halki, paas tez.
+    const fs = flash * (this._flashScale || 0.55);
+    this.skyUniforms.uFlash.value = fs;
     if (this._boltMats && this._boltGroup.visible) {
-      this._boltMats.forEach((m, i) => { m.opacity = this._boltBaseOpacity[i] * flash; });
+      this._boltMats.forEach((m, i) => { m.opacity = Math.min(1, this._boltBaseOpacity[i] * flash * 1.15); });
     }
-    // v3.62: flash zyada aasmaan/baadalon par (shader uFlash), map par
-    // halka — door ki bijli hai, map ekdum safed nahi hoga.
-    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + flash * 0.55;
-    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + flash * 0.8;
-    if (this.moonLight) this.moonLight.intensity = this._baseMoon + flash * 1.0;
+    if (this.ambientLight) this.ambientLight.intensity = this._baseAmbient + fs * 0.55;
+    if (this.hemiLight) this.hemiLight.intensity = this._baseHemi + fs * 0.8;
+    if (this.moonLight) this.moonLight.intensity = this._baseMoon + fs * 1.0;
   }
 
   initAtmosphereParticles() {

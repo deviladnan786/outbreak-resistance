@@ -24,7 +24,12 @@ const AUDIO_SAMPLES = {
   girlIdle2: 'assets/audio/zombie_girl_idle2.mp3',
   girlAttack: 'assets/audio/zombie_girl_attack.mp3',
   girlDeath: 'assets/audio/zombie_girl_death.mp3',
-  punch: 'assets/audio/melee_punch.mp3'
+  punch: 'assets/audio/melee_punch.mp3',
+  // v3.64 — REAL recorded thunder (Freesound CC0, see AUDIO_CREDITS):
+  // distance-matched to the bolt — near kadak / mid / far goonj.
+  thunderNear: 'assets/audio/thunder_near.mp3',
+  thunderMid: 'assets/audio/thunder_mid.mp3',
+  thunderFar: 'assets/audio/thunder_far.mp3'
 };
 
 class SoundEngine {
@@ -690,7 +695,30 @@ class SoundEngine {
   // jo 5-6s tak goonjta hai — synthesized convolution reverb tail
   // (exponential-decay noise IR) + multi-layer brown/pink rumble +
   // sub. Full volume, music ke upar, compressor clip se bachata hai.
-  playThunder() {
+  // v3.64: REAL recorded thunder, distance-matched to the bolt tier
+  // (Zakariya: synthesized thunderstorm jaisa nahi lagta). Volume
+  // moderate, zyada high nahi. 20ms fade-in — head par 'chh'/click
+  // nahi, files pehle se head-trimmed hain. Sample na mile to purana
+  // synth fallback.
+  playThunder(tier = 'far') {
+    if (!this.ctx || !this.enabled) return;
+    const name = tier === 'near' ? 'thunderNear' : tier === 'mid' ? 'thunderMid' : 'thunderFar';
+    const buf = this.buffers[name];
+    if (buf) {
+      const vol = tier === 'near' ? 0.95 : tier === 'mid' ? 0.85 : 0.78;
+      const src = this.ctx.createBufferSource(); src.buffer = buf;
+      const g = this.ctx.createGain();
+      const now = this.ctx.currentTime;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol, now + 0.02);
+      src.connect(g); g.connect(this.masterGain);
+      src.start();
+      return;
+    }
+    this._playThunderSynth();
+  }
+
+  _playThunderSynth() {
     if (!this.ctx || !this.enabled) return;
     const ctx = this.ctx, now = ctx.currentTime;
     const dur = 6.0;

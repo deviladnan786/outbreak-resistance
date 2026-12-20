@@ -36,3 +36,14 @@ v3.44 — adaptive background music (low under voices/gun, crossfading):
   (Replaced v3.44 "Patient Zero Abomination" Code Black Ward track.)
 States: tension = normal, battle = horde close, boss = boss alive
 (loops until boss dies; then battle if zombies remain, else tension).
+
+v3.64 — real recorded thunder (distance-matched to lightning bolt:
+mostly far, sometimes mid, rarely near), Freesound CC0 (public
+domain, commercial use, no attribution required). Edited: head
+trim (silence/hiss removed), short fade-in/out, moderate volume.
+- thunder_near.mp3 — "sfx_thunder blast.wav" by bajko
+  https://freesound.org/people/bajko/sounds/399656/ — CC0
+- thunder_mid.mp3 — "thunder crack.wav" by cognito perceptu
+  https://freesound.org/people/cognito%20perceptu/sounds/347853/ — CC0
+- thunder_far.mp3 — "Thunder (in distance)" by Martineerok
+  https://freesound.org/people/Martineerok/sounds/264825/ — CC0
