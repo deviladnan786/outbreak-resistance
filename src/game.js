@@ -152,8 +152,10 @@ class OutbreakGame {
   _beginMatchLoad() {
     if (this._matchLoadStarted) return;
     this._matchLoadStarted = true;
-    if (this.player && this.player.beginLoading) this.player.beginLoading();
-    if (this.zombieManager && this.zombieManager.beginWave1Load) this.zombieManager.beginWave1Load();
+    // v3.59: each loader isolated — a crash in one must never block
+    // the others or the progress screen (that was the stuck-0% bug).
+    try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] player loader crashed', e); }
+    try { if (this.zombieManager && this.zombieManager.beginWave1Load) this.zombieManager.beginWave1Load(); } catch (e) { console.error('[Load] zombie loader crashed', e); }
     this.initLoadingScreen();
   }
 
@@ -308,7 +310,7 @@ class OutbreakGame {
     const RING_LEN = 326.7; // 2 * PI * 52
     const tips = ['SECTOR 04 — NIGHT PATROL', 'HORDE INBOUND — STAY SHARP', 'CHECK YOUR AMMO', 'THE DEAD DON\u2019T REST'];
     let tipIdx = 0;
-    let shown = 0; // displayed progress 0..1, eased toward target
+    let shown = 0.02; // v3.59 never sit at 0%
     const setProgress = (p) => {
       const pc = Math.round(p * 100);
       if (fill) fill.style.width = pc + '%';
@@ -316,18 +318,21 @@ class OutbreakGame {
       if (pct) pct.textContent = pc + '%';
     };
     const targetProgress = () => {
-      // v3.22: wave-1 assets ONLY — the deferred wave 2-3 assets are not
-      // part of the match-start load, so the bar must reach 100% without
-      // waiting for them.
-      const zm = this.zombieManager;
-      let p = 0.05;
+      // v3.59 ESSENTIAL-SET progress: every part of the gate counts —
+      // Leon GLB, his diffuse, core anims, wave-1 zombie items settled
+      // (cached 304s settle instantly and count). Gate ready = 100%.
+      if (allLoaded()) return 1;
+      const zm = this.zombieManager, pl = this.player;
+      let p = 0.02;
+      if (pl && pl.isSurvivorLoaded) p += 0.28;
+      if (pl && pl._leonTexLoaded && pl._leonTexLoaded.diffuse) p += 0.05;
+      if (pl && pl.actions && pl.actions['idleAiming']) p += 0.05;
+      if (pl && pl.actions && (pl.actions['runFwd'] || pl.actions['rifleRun'])) p += 0.05;
       if (zm && zm.wave1Total) {
         const total = zm.wave1Total();
-        const got = zm.wave1LoadedCount();
-        p = 0.05 + 0.85 * (total ? got / total : 0);
+        p += 0.55 * (total ? zm.wave1LoadedCount() / total : 0);
       }
-      if (this.player && this.player.isSurvivorLoaded) p += 0.10;
-      return Math.min(p, 1);
+      return Math.min(p, 0.99);
     };
     const allLoaded = () => {
       // v3.57 SLOW-NETWORK GATE: match starts on the ESSENTIAL set —
@@ -354,7 +359,7 @@ class OutbreakGame {
       // Normal: 3%/frame cap — on a 10 FPS device one frame can never jump
       // the bar (that was the laggy look). Rush (failsafe): 10%/frame, so a
       // slow device still sweeps to 100% in ~0.7s once assets are loaded.
-      const cap = this._loadingRush ? 0.10 : 0.03;
+      const cap = this._loadingRush ? 0.10 : 0.05;
       shown += Math.min(Math.max(gap * 0.25, 0.002), cap); // min creep: never stalls
       if (shown > target) shown = target;
       if (target - shown < 0.002) shown = target;

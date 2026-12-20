@@ -1555,7 +1555,7 @@ class ZombieManager {
       }, (err) => {
         console.error('[Zombies] Failed to load clip', ZOMBIE_CLIPS[name], err);
         doneOne('c:' + name);
-      }, { timeoutMs: 15000, retries: 2, priority: background ? 5 : 1 });
+      }, { timeoutMs: 15000, retries: 2, priority: background ? 5 : 2 });
     }
   }
 

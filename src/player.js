@@ -1034,7 +1034,7 @@ class PlayerOperator {
       }, (err) => {
         this._leonTexLoading[spec.key] = false;
         console.warn('[Player] Texture ' + spec.url + ' failed after retries — keeping fallback, will retry on the timer');
-      }, { timeoutMs: 15000, retries: 2, priority: deferredOnly ? 5 : 1 });
+      }, { timeoutMs: 15000, retries: 2, priority: (spec.key === 'diffuse' ? 2 : 5) }); // v3.59 only diffuse essential; other maps background, never hog queue
     };
     for (const spec of LEON_TEX) loadLeonTex(spec);
     // Post-match retry: every 15 s, re-attempt any Leon texture still
@@ -1153,7 +1153,7 @@ class PlayerOperator {
       loadWithTimeout(gltfLoader, 'assets/leon_welded.glb',
         (gltf) => setupLeonCharacter(gltf.scene),
         onGlbFailed,
-        { timeoutMs: 15000, retries: 2 });
+        { timeoutMs: 15000, retries: 2, priority: 0 }); // v3.59 Leon GLB first
     } else {
       console.error('[Player] GLTFLoader unavailable — Leon cannot load.');
       this._leonLoadFailed = true;
@@ -1166,7 +1166,7 @@ class PlayerOperator {
   leonTexPending() {
     const specs = this._leonTexSpecs;
     if (!specs || !this._leonTexLoaded) return null;
-    const missing = specs.find((s) => !this._leonTexLoaded[s.key]);
+    const missing = specs.find((s) => s.key === 'diffuse' && !this._leonTexLoaded[s.key]); // v3.59 bg maps don't block label
     return missing ? missing.key : null;
   }
 
@@ -1456,7 +1456,7 @@ class PlayerOperator {
         (err) => {
           console.warn(`[Player] Failed to load anim ${key} from ${path} after retries:`, err);
         },
-        { timeoutMs: 15000, retries: 2 }
+        { timeoutMs: 15000, retries: 2, priority: deferredOnly ? 5 : 2 } // v3.59 deferred Leon clips = background
       );
     };
     for (const [key, path] of Object.entries(animMap)) {
