@@ -1833,10 +1833,17 @@ class PlayerOperator {
         if (isAimingOrFiring) {
           // COMBAT 8-WAY STRAFE MODE (Holding Right-Click ADS or Left-Click Fire):
           // Body stays locked to crosshair/camera direction, feet execute genuine 8-way mocap strafing
-          const sKey = Boolean(input && (input.keys['KeyS'] || input.keys['ArrowDown']));
-          const wKey = Boolean(input && (input.keys['KeyW'] || input.keys['ArrowUp']));
-          const aKey = Boolean(input && (input.keys['KeyA'] || input.keys['ArrowLeft']));
-          const dKey = Boolean(input && (input.keys['KeyD'] || input.keys['ArrowRight']));
+          // v3.54 MOBILE ADS WALK: direction was WASD-only, so joystick
+          // movement always read as 'Fwd' (no back/strafe ADS anims on
+          // mobile). Derive direction from joystick analog too
+          // (joyY up = forward), same 8-way result as laptop WASD.
+          const joyOn = Boolean(input && input.joyActive);
+          const jx = joyOn ? (input.joyX || 0) : 0;
+          const jy = joyOn ? (input.joyY || 0) : 0;
+          const sKey = Boolean(input && (input.keys['KeyS'] || input.keys['ArrowDown'])) || jy > 0.35;
+          const wKey = Boolean(input && (input.keys['KeyW'] || input.keys['ArrowUp'])) || jy < -0.35;
+          const aKey = Boolean(input && (input.keys['KeyA'] || input.keys['ArrowLeft'])) || jx < -0.35;
+          const dKey = Boolean(input && (input.keys['KeyD'] || input.keys['ArrowRight'])) || jx > 0.35;
 
           let dir = 'Fwd';
           if (wKey && aKey) dir = 'FwdLeft';
@@ -1853,8 +1860,10 @@ class PlayerOperator {
             actionName = 'crouchWalk' + dir;
           } else if (this.isSprinting) {
             actionName = 'sprint' + dir;
-          } else if (this.isAiming) {
-            // ADS Aim-Walk: Tactical steady footing mocap
+          } else if (this.isAiming || (joyOn && isFiring)) {
+            // ADS Aim-Walk: tactical steady footing mocap. v3.54:
+            // mobile fire button = ADS+fire, so joystick+firing uses
+            // the ADS directional walk anims like laptop ADS.
             actionName = 'walk' + dir;
           } else {
             // Combat run strafe
@@ -3332,7 +3341,7 @@ class PlayerOperator {
       let speed = this.walkSpeed;
       if (this.isCrouching) speed = this.crouchSpeed; // v3.36: fixed 1.39, see above
       else if (this.isSprinting) speed = this.sprintSpeed;
-      else if (this.isAiming) speed = this.adsSpeed;
+      else if (this.isAiming || (joyActive && input.mouseLeftHeld)) speed = this.adsSpeed; // v3.54 mobile ADS-fire walk speed matches anim
       // v3.35: remember the ground speed for the locomotion timeScale
       // (see _applyLocoTimeScale) — the clip must play at the speed the
       // body actually moves, or the feet slide.
