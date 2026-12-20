@@ -1034,7 +1034,7 @@ class PlayerOperator {
       }, (err) => {
         this._leonTexLoading[spec.key] = false;
         console.warn('[Player] Texture ' + spec.url + ' failed after retries — keeping fallback, will retry on the timer');
-      }, { timeoutMs: 15000, retries: 2, priority: (spec.key === 'diffuse' ? 2 : 5) }); // v3.59 only diffuse essential; other maps background, never hog queue
+      }, { timeoutMs: 15000, retries: 2, priority: (spec.key === 'diffuse' ? 2 : 3) }); // v3.59 only diffuse essential; other maps background, never hog queue
     };
     for (const spec of LEON_TEX) loadLeonTex(spec);
     // Post-match retry: every 15 s, re-attempt any Leon texture still
@@ -1332,9 +1332,15 @@ class PlayerOperator {
     // attempt, 3 attempts), not hang forever. A missing clip is a
     // T-pose / fallback risk (v3.27), so the retry matters here most.
     // (Replaces the v3.27 error-only retry: a silent stall never errored.)
+    // v3.63: saare Leon anims loading par hi — settled counter gate ke liye.
+    this._animTotal = (this._animTotal || 0);
+    this._animSettled = this._animSettled || new Set();
     const loadOneAnim = (key, path) => {
+      this._animTotal++;
+      const settleAnim = () => this._animSettled.add(key);
       loadWithTimeout(fbxLoader, path,
         (fbx) => {
+          if (!fbx.animations || fbx.animations.length === 0) settleAnim();
           if (fbx.animations && fbx.animations.length > 0) {
             const clip = fbx.animations[0].clone();
             clip.name = key;
@@ -1447,6 +1453,7 @@ class PlayerOperator {
             if (key === 'runBwd') this.actions['runBackward'] = action;
             if (key === 'runRight') this.actions['strafe'] = action;
 
+            settleAnim();
             // Start playing idle aiming immediately once available
             if ((key === 'idleAiming' || key === 'rifleIdle') && !this.activeAction) {
               this.fadeToAction('idleAiming', 0.25);
@@ -1454,6 +1461,7 @@ class PlayerOperator {
           }
         },
         (err) => {
+          settleAnim();
           console.warn(`[Player] Failed to load anim ${key} from ${path} after retries:`, err);
         },
         { timeoutMs: 15000, retries: 2, priority: deferredOnly ? 4 : 2 } // v3.62 Leon deferred clips zombie-bg se pehle (ADS/directional), parse gate phir bhi
@@ -1472,6 +1480,18 @@ class PlayerOperator {
     if (this._stuntAnimsStarted || !this.mixer) return;
     this._stuntAnimsStarted = true;
     this.loadMixamoFBXAnimations(true);
+  }
+
+  // v3.63 loading gate helpers: saare Leon anims + textures settled?
+  animsSettled() {
+    return !!(this._animTotal && this._animSettled && this._animSettled.size >= this._animTotal);
+  }
+  animProgress() {
+    return [this._animSettled ? this._animSettled.size : 0, this._animTotal || 0];
+  }
+  leonTexAllLoaded() {
+    return !!(this._leonTexLoaded && this._leonTexLoaded.diffuse &&
+      this._leonTexLoaded.normal && this._leonTexLoaded.roughness && this._leonTexLoaded.metallic);
   }
 
   fadeToAction(name, duration = 0.2) {

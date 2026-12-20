@@ -171,11 +171,19 @@ class OutbreakGame {
     // v3.62: loading screen par naye bg downloads hold — chal rahe
     // downloads khatm hokar yahin parse honge, gate backlog-zero par
     // khulega. Baki match me cache, parse wave-break par.
-    window.__loadingGateHold = true;
+    window.__loadingGateHold = false; // v3.63 sab loading par hi download hoga
     // v3.59: each loader isolated — a crash in one must never block
     // the others or the progress screen (that was the stuck-0% bug).
     try { if (this.player && this.player.beginLoading) this.player.beginLoading(); } catch (e) { console.error('[Load] player loader crashed', e); }
     try { if (this.zombieManager && this.zombieManager.beginWave1Load) this.zombieManager.beginWave1Load(); } catch (e) { console.error('[Load] zombie loader crashed', e); }
+    // v3.63 (Zakariya: beech me load/download mat karo, loading me hi
+    // sab kar lo): deferred zombie types/clips + Leon ke saare anims
+    // bhi ABHI loading screen par. Match me koi download/parse nahi.
+    try { if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad(); } catch (e) { console.error('[Load] deferred loader crashed', e); }
+    const stuntPoll = setInterval(() => {
+      if (this._matchStarted || (this.player && this.player._stuntAnimsStarted)) { clearInterval(stuntPoll); return; }
+      if (this.player && this.player.loadStuntAnims) this.player.loadStuntAnims();
+    }, 500);
     this.initLoadingScreen();
   }
 
@@ -221,10 +229,8 @@ class OutbreakGame {
     }
     // Deferred loads run in the background during wave 1 (after
     // gameplayStart, so they don't count toward the initial download).
-    window.__loadingGateHold = false; // v3.62: bg downloads resume (async cache); parse sirf wave-break par
-    if (window.__pumpLoadQueue) window.__pumpLoadQueue();
-    if (this.zombieManager && this.zombieManager.beginDeferredLoad) this.zombieManager.beginDeferredLoad();
-    if (this.player && this.player.loadStuntAnims) this.player.loadStuntAnims();
+    // v3.63: match me koi download/parse shuru nahi hota — sab
+    // loading screen par ready ho chuka hai (gate wahi check karta hai).
     this.notify('MISSION START: DEFEND QUARANTINE SECTOR 04');
   }
 
@@ -286,8 +292,8 @@ class OutbreakGame {
         const tex = p.leonTexPending();
         if (tex) return 'LOADING: LEON TEXTURE — ' + tex.toUpperCase();
       }
-      if (zm && zm.wave1PendingNames) {
-        const pending = zm.wave1PendingNames();
+      if (zm && zm.allPendingNames) {
+        const pending = zm.allPendingNames();
         if (pending.length) return 'LOADING: ' + pending[0].toUpperCase();
       }
       if (window.__parseStats && window.__parseStats.queued > 0) {
@@ -342,37 +348,32 @@ class OutbreakGame {
       if (pct) pct.textContent = pc + '%';
     };
     const targetProgress = () => {
-      // v3.59 ESSENTIAL-SET progress: every part of the gate counts —
-      // Leon GLB, his diffuse, core anims, wave-1 zombie items settled
-      // (cached 304s settle instantly and count). Gate ready = 100%.
+      // v3.63 HONEST ALL-SET progress: Leon GLB+textures+saare anims,
+      // saare zombie types/clips/textures — sab settled tabhi 100%.
       if (allLoaded()) return 1;
       const zm = this.zombieManager, pl = this.player;
-      let p = 0.02;
-      if (pl && pl.isSurvivorLoaded) p += 0.28;
-      if (pl && pl._leonTexLoaded && pl._leonTexLoaded.diffuse) p += 0.05;
-      if (pl && pl.actions && pl.actions['idleAiming']) p += 0.05;
-      if (pl && pl.actions && (pl.actions['runFwd'] || pl.actions['rifleRun'])) p += 0.05;
-      if (zm && zm.wave1Total) {
-        const total = zm.wave1Total();
-        p += 0.55 * (total ? zm.wave1LoadedCount() / total : 0);
-      }
-      // v3.62: parse backlog bacha hai to % 97 par ruke — honest.
+      let done = 0, total = 0;
+      total += 1; if (pl && pl.isSurvivorLoaded) done += 1; // Leon GLB
+      total += 4; if (pl && pl._leonTexLoaded) done += Object.keys(pl._leonTexLoaded).filter((k) => pl._leonTexLoaded[k]).length;
+      if (pl && pl.animProgress) { const ap = pl.animProgress(); done += ap[0]; total += Math.max(ap[1], 55); }
+      else total += 55;
+      if (zm && zm.allTotal) { done += zm.allLoadedCount(); total += zm.allTotal(); }
+      let p = 0.02 + 0.96 * (total ? done / total : 0);
       if (window.__parseStats && window.__parseStats.queued > 0) p = Math.min(p, 0.97);
       return Math.min(p, 0.99);
     };
     const allLoaded = () => {
-      // v3.57 SLOW-NETWORK GATE: match starts on the ESSENTIAL set —
-      // Leon (+diffuse), at least one textured zombie type, core clips.
-      // Everything else streams in background; a slow phone no longer
-      // waits for ~25MB before playing. Spawn stays gated per-type on
-      // textures, so no grey zombie can appear.
-      return coreAssetsLoaded() &&
-        !!(this.player && this.player.actions &&
-          (this.player.actions['runFwd'] || this.player.actions['rifleRun']) &&
-          this.player.actions['idleAiming']) &&
-        // v3.62 honest gate: downloaded-but-unparsed backlog zero ho
-        // tabhi match — warna wahi parse match ke beech lag banega.
-        !(window.__parseStats && window.__parseStats.queued > 0);
+      // v3.63 ALL-LOAD GATE: match tabhi jab SAB ready — Leon +
+      // saari textures + saare Leon anims, saare zombie types/clips/
+      // textures settled, parse backlog zero. Slow network par loading
+      // lambi hogi, par match ke beech koi download/parse/lag nahi.
+      const pl = this.player, zm = this.zombieManager;
+      return !!(pl && pl.isSurvivorLoaded && pl.leonTexAllLoaded && pl.leonTexAllLoaded() &&
+        pl.animsSettled && pl.animsSettled() &&
+        pl.actions && pl.actions['idleAiming'] &&
+        zm && zm.allSettled && zm.allSettled() &&
+        !(window.__parseStats && window.__parseStats.queued > 0) &&
+        !(window.__loadStats && window.__loadStats.active > 0));
     };
     // v3.20 SMOOTH LOADER: drive the displayed % on requestAnimationFrame
     // (the bar only repaints on rAF anyway) with faster easing (0.25) plus
@@ -459,15 +460,7 @@ class OutbreakGame {
         // it when the minimum-viable set is in (Leon + a zombie type +
         // core clips); otherwise the player gets the retry state, not a
         // degraded match with no zombies or no Leon.
-        if (minViableLoaded()) {
-          window.__loadingGateHold = false;
-          if (window.__pumpLoadQueue) window.__pumpLoadQueue();
-          this._loadingDone = true;
-          setProgress(targetProgress());
-          if (tip) tip.textContent = 'ALL SYSTEMS READY';
-          // v3.26: same rotate gate as the normal path.
-          this._loadingReady = true;
-          this._maybeBeginMatch();
+        if (false) { // v3.63: aadha load karke match kabhi shuru nahi
         } else {
           showLoadError();
         }

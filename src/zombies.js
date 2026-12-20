@@ -140,7 +140,8 @@ function _pumpLoadQueue() {
       // shuru nahi hote — jo chal rahe hain wo khatm hokar parse honge
       // (gate unke parse backlog ke zero hone ka wait karta hai), baki
       // match me async cache honge. Isse loading bounded rehti hai.
-      if (window.__loadingGateHold) return;
+      // v3.63: SAB download loading screen par hi — bg jobs bhi
+      // loading ke dauraan chalte hain, match me kuch download nahi.
       // Background DOWNLOADS parallel (4), match me bhi — download
       // async hai, parse gate alag se band hai, lag nahi aata.
       if (head.priority >= 5 && _bgActive >= 4) return;
@@ -1465,7 +1466,7 @@ class ZombieManager {
       // Re-run the bone filter now that all 5 shared templates exist,
       // so the new clips get filtered against the full intersection.
       this._filterClipBones();
-      this._queueWarm(DEFERRED_TYPES);
+      this._preWarm(DEFERRED_TYPES); // v3.63 warm bhi loading par hi
     }, true);
   }
 
@@ -1493,6 +1494,37 @@ class ZombieManager {
     for (const c of WAVE1_CLIPS) if (this._settledItems.has('c:' + c)) n++;
     for (const u of this._texUrlsFor(WAVE1_TYPES)) if (this._texLoadedUrls.has(u)) n++;
     return n;
+  }
+
+  // v3.63 ALL-LOAD GATE (Zakariya: beech me load/download mat karo,
+  // loading me hi sab kar lo): progress + gate poore set par —
+  // saare zombie types, saare clips, saari textures.
+  allTotal() {
+    const types = WAVE1_TYPES.concat(DEFERRED_TYPES);
+    return types.length + Object.keys(ZOMBIE_CLIPS).length + this._texUrlsFor(types).length;
+  }
+  allLoadedCount() {
+    const types = WAVE1_TYPES.concat(DEFERRED_TYPES);
+    let n = 0;
+    for (const k of types) if (this._settledItems.has('t:' + k)) n++;
+    for (const c of Object.keys(ZOMBIE_CLIPS)) if (this._settledItems.has('c:' + c)) n++;
+    for (const u of this._texUrlsFor(types)) if (this._texLoadedUrls.has(u)) n++;
+    return n;
+  }
+  allTexturesReady() {
+    return WAVE1_TYPES.concat(DEFERRED_TYPES).every((k) => this._texReadyTypes.has(k));
+  }
+  allPendingNames() {
+    const types = WAVE1_TYPES.concat(DEFERRED_TYPES);
+    const out = [];
+    for (const u of this._texUrlsFor(types)) if (!this._texLoadedUrls.has(u)) out.push('texture ' + u.replace('.webp', ''));
+    for (const k of types) if (!this._settledItems.has('t:' + k)) out.push('zombie ' + k);
+    for (const c of Object.keys(ZOMBIE_CLIPS)) if (!this._settledItems.has('c:' + c)) out.push('clip ' + c);
+    return out;
+  }
+  allSettled() {
+    return this.loaded && this.deferredLoaded && this.allTexturesReady() &&
+      this.allLoadedCount() >= this.allTotal();
   }
 
   // v3.35 — loading-screen label: friendly names of the wave-1 items

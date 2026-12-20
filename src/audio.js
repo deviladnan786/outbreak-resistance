@@ -720,7 +720,7 @@ class SoundEngine {
         }
       }
       verb.buffer = ir;
-      verbGain = ctx.createGain(); verbGain.gain.value = 0.7;
+      verbGain = ctx.createGain(); verbGain.gain.value = 0.55;
       verb.connect(verbGain); verbGain.connect(bus);
     } catch (e) { verb = null; }
     // Layered rumble: brown noise, slow swell, long decay, do
@@ -741,7 +741,7 @@ class SoundEngine {
       lp.frequency.exponentialRampToValueAtTime(lpTo, startAt + len);
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0001, startAt);
-      gain.gain.exponentialRampToValueAtTime(peak, startAt + 0.10); // body kadak ke saath, pehle hiss nahi
+      gain.gain.exponentialRampToValueAtTime(peak, startAt + 0.025); // v3.63 body turant — crack akela hiss jaisa na sune
       gain.gain.exponentialRampToValueAtTime(Math.max(peak * 0.45, 0.0002), startAt + len * 0.55);
       gain.gain.exponentialRampToValueAtTime(0.0001, startAt + len);
       src.connect(lp); lp.connect(gain);
@@ -749,8 +749,8 @@ class SoundEngine {
       if (verb) gain.connect(verb); // goonj
       src.start(startAt); src.stop(startAt + len);
     };
-    mkRumble(now, 1.45, 750, 60, dur);             // main body (kam hiss)
-    mkRumble(now + 0.55, 0.85, 650, 45, dur - 0.8); // dusri lehar
+    mkRumble(now, 1.05, 520, 60, dur);             // v3.63 main body, volume thoda kam, dark
+    mkRumble(now + 0.55, 0.62, 480, 45, dur - 0.8); // dusri lehar
     mkRumble(now + 1.6, 0.45, 380, 38, dur - 2.0);  // door ki goonj
     // Kadak (crack): door hai isliye tez cheekh nahi, saaf snap.
     const crackBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.5), ctx.sampleRate);
@@ -760,16 +760,16 @@ class SoundEngine {
     let cLp = 0;
     const attackSamples = Math.floor(ctx.sampleRate * 0.006);
     for (let i = 0; i < cd.length; i++) {
-      cLp += 0.18 * ((Math.random() * 2 - 1) - cLp);
+      cLp += 0.07 * ((Math.random() * 2 - 1) - cLp); // v3.63 crack aur dark — 'chh' hiss band
       const atk = i < attackSamples ? i / attackSamples : 1;
       cd[i] = cLp * 2.6 * atk * Math.pow(1 - i / cd.length, 2.0);
     }
     const crack = ctx.createBufferSource(); crack.buffer = crackBuf;
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
-    bp.frequency.value = 850; bp.Q.value = 0.5;
+    const bp = ctx.createBiquadFilter(); bp.type = 'lowpass';
+    bp.frequency.value = 520; bp.Q.value = 0.4; // v3.63 bandpass hiss hataaya
     const cGain = ctx.createGain();
     cGain.gain.setValueAtTime(0.0001, now);
-    cGain.gain.linearRampToValueAtTime(0.7, now + 0.010);
+    cGain.gain.linearRampToValueAtTime(0.42, now + 0.012); // v3.63 crack halka, body ke saath
     cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
     crack.connect(bp); bp.connect(cGain); cGain.connect(bus);
     if (verb) cGain.connect(verb);
@@ -780,7 +780,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(30, now + 3.4);
     const oGain = ctx.createGain();
     oGain.gain.setValueAtTime(0.0001, now);
-    oGain.gain.exponentialRampToValueAtTime(0.42, now + 0.3);
+    oGain.gain.exponentialRampToValueAtTime(0.30, now + 0.25);
     oGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.2);
     osc.connect(oGain); oGain.connect(bus);
     osc.start(now); osc.stop(now + 4.3);

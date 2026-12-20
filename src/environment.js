@@ -671,7 +671,7 @@ class CityEnvironment {
     const seq = [[0, 1.0], [0.14, 0.45], [0.26, 1.0], [0.48, 0.55], [0.66, 0.9], [0.92, 0.35], [1.25, 0.0]];
     this._flashSeq = seq;
     this._flashStart = this._skyTime;
-    const delay = 900 + Math.random() * 1400; // v3.62 door ki bijli — garaj der se, goonjti hui
+    const delay = 250 + Math.random() * 450; // v3.63 garaj zyada der se nahi (250-700ms)
     setTimeout(() => {
       if (window.soundEngine && window.soundEngine.playThunder) {
         window.soundEngine.playThunder();
