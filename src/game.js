@@ -950,16 +950,45 @@ class OutbreakGame {
           if (!pointers.delete(id)) return;
           if (pointers.size === 0) { btn.classList.remove('active'); if (up) up(); }
         };
+        // v3.52 PUBG drag-aim: RIGHT fire button hold+drag rotates
+        // camera/aim while firing continues; left fire is plain hold.
+        const dragAim = btn.classList.contains('tbtn-fire-right');
+        let lastPX = 0, lastPY = 0;
+        const dragMove = (x, y) => {
+          const dx = x - lastPX, dy = y - lastPY;
+          lastPX = x; lastPY = y;
+          input.mouseScreen.x = x; input.mouseScreen.y = y;
+          input.mouseNDC.x = (x / window.innerWidth) * 2 - 1;
+          input.mouseNDC.y = -(y / window.innerHeight) * 2 + 1;
+          if (self.cameraModes[self.cameraModeIndex] !== 'TOP_DOWN' && !self.isPaused) {
+            const sens = 0.0022 * input.sensitivity * 2.2;
+            self.cameraYaw -= dx * sens;
+            self.cameraPitch -= dy * sens;
+            self.cameraPitch = Math.max(-Math.PI / 2.5, Math.min(Math.PI / 2.5, self.cameraPitch));
+          }
+        };
         btn.addEventListener('pointerdown', (e) => {
           e.preventDefault(); e.stopPropagation();
           try { btn.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
+          lastPX = e.clientX; lastPY = e.clientY;
           press(e.pointerId);
         }, { passive: false });
+        if (dragAim) {
+          btn.addEventListener('pointermove', (e) => {
+            if (!pointers.has(e.pointerId)) return;
+            e.preventDefault(); dragMove(e.clientX, e.clientY);
+          }, { passive: false });
+          btn.addEventListener('touchmove', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            for (const tt of e.changedTouches)
+              if (pointers.has('t' + tt.identifier)) dragMove(tt.clientX, tt.clientY);
+          }, { passive: false });
+        }
         // touchstart fallback: some Android browsers delay/drop pointerdown
         // on rapid taps — firing must start on the FIRST tap, every time.
         btn.addEventListener('touchstart', (e) => {
           e.preventDefault(); e.stopPropagation();
-          for (const t of e.changedTouches) press('t' + t.identifier);
+          for (const t of e.changedTouches) { lastPX = t.clientX; lastPY = t.clientY; press('t' + t.identifier); }
         }, { passive: false });
         btn.addEventListener('pointerup', (e) => release(e.pointerId));
         btn.addEventListener('pointercancel', (e) => release(e.pointerId));
