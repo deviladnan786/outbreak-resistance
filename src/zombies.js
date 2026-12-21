@@ -410,7 +410,11 @@ const ZOMBIE_TYPES = {
   // --- fast (sprinter role) ---
   parasite: {
     file: 'assets/zombies/fbx/parasite.fbx',
-    speed: 3.4, hp: 80, dmg: 8, range: 1.4, radius: 0.45, xp: 10, legHp: 90,
+    // v3.87 Zakariya: sprinter thoda tez 3.4 -> 3.7. Run clip natural
+    // 3.10 m/s, clip rate speed/natural se bandha hai (~1.19x, variety
+    // ke saath max ~1.23x) — pair phislega/jerk nahi hoga. Player
+    // sprint 5.8 hai, sprinter usse dheema hi rahega.
+    speed: 3.7, hp: 80, dmg: 8, range: 1.4, radius: 0.45, xp: 10, legHp: 90,
     chase: 'run', attack: 'lunge', hit: 'hit_feral', death: 'death_feral', crawl: 'crawl',
     attackWindup: 0.3, attackDur: 0.7
   },
@@ -736,14 +740,23 @@ class Zombie {
     // (Counter-scaled like the hitbox — see SCALE FIX above.)
     // v3.83: health bar ke upar naam NAHI (Zakariya) — boss ka naam
     // sirf entry banner me aata hai. Sab zombies ki bar ek jaisi chhoti.
+    // v3.87 Zakariya: boss ki health bar ke LEFT me boss jaisa icon
+    // (khopdi) rahe, BOSS likha na rahe — sirf icon. Isliye boss ka
+    // canvas chauda/unchha hai: left icon zone + right health bar.
+    this._hpBossIcon = this.typeKey === 'skeleton';
     this._hpCanvas = document.createElement('canvas');
-    this._hpCanvas.width = 64;
-    this._hpCanvas.height = 8;
+    this._hpCanvas.width = this._hpBossIcon ? 88 : 64;
+    this._hpCanvas.height = this._hpBossIcon ? 16 : 8;
     this._hpCtx = this._hpCanvas.getContext('2d');
     this._hpTex = new THREE.CanvasTexture(this._hpCanvas);
     this._hpMat = new THREE.SpriteMaterial({ map: this._hpTex, transparent: true, depthWrite: false });
     this._hpSprite = new THREE.Sprite(this._hpMat);
-    this._hpSprite.scale.set(0.9 * invS, 0.1125 * invS, 1);
+    if (this._hpBossIcon) {
+      // bar hissa pehle jitna hi (0.9m), icon uske left me extra
+      this._hpSprite.scale.set(0.9 * (88 / 64) * invS, 0.225 * invS, 1);
+    } else {
+      this._hpSprite.scale.set(0.9 * invS, 0.1125 * invS, 1);
+    }
     // v3.22: bar height scales with the body — the boss's bar sits at
     // 2.15m × 1.32 = 2.84m, above his 2.5m head (not floating at 2.15m
     // in front of his chest). Bar width stays 0.9m.
@@ -1149,6 +1162,29 @@ class Zombie {
     const w = this._hpCanvas.width, h = this._hpCanvas.height;
     const frac = Math.max(0, this.hp / this.maxHp);
     ctx.clearRect(0, 0, w, h);
+    if (this._hpBossIcon) {
+      // v3.87: left me khopdi icon (koi text nahi), right me bar.
+      // Icon zone 0..20, bar 22..86 (canvas 88x16).
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(22, 4, 64, 8);
+      ctx.fillStyle = frac > 0.5 ? '#39d353' : (frac > 0.25 ? '#e3b341' : '#f85149');
+      ctx.fillRect(23, 5, 62 * frac, 6);
+      // khopdi: haddi-rang cranium + jabda, kaali aankhen, laal pupal
+      ctx.fillStyle = '#e8e0cc';
+      ctx.beginPath(); ctx.arc(10, 7, 6.5, 0, Math.PI * 2); ctx.fill(); // cranium
+      ctx.fillRect(6.5, 10, 7, 5); // jabda
+      ctx.fillStyle = '#14100c';
+      ctx.beginPath(); ctx.arc(7.2, 7.5, 1.9, 0, Math.PI * 2); ctx.fill(); // aankh L
+      ctx.beginPath(); ctx.arc(12.8, 7.5, 1.9, 0, Math.PI * 2); ctx.fill(); // aankh R
+      ctx.beginPath(); // naak
+      ctx.moveTo(10, 9.2); ctx.lineTo(8.9, 11.4); ctx.lineTo(11.1, 11.4); ctx.closePath(); ctx.fill();
+      ctx.fillRect(8.2, 12.6, 1, 2.2); ctx.fillRect(10.8, 12.6, 1, 2.2); // daant ke beech lakeerein
+      ctx.fillStyle = '#f85149';
+      ctx.beginPath(); ctx.arc(7.2, 7.5, 0.8, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(12.8, 7.5, 0.8, 0, Math.PI * 2); ctx.fill();
+      this._hpTex.needsUpdate = true;
+      return;
+    }
     ctx.fillStyle = 'rgba(0,0,0,0.65)';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = frac > 0.5 ? '#39d353' : (frac > 0.25 ? '#e3b341' : '#f85149');
@@ -1971,6 +2007,16 @@ class ZombieManager {
       const j = Math.floor(Math.random() * (i + 1));
       const t = this.toSpawn[i]; this.toSpawn[i] = this.toSpawn[j]; this.toSpawn[j] = t;
     }
+    // v3.87 BUG FIX (Zakariya: wave 3 aaya par boss entry scene nahi
+    // hua, boss dikha hi nahi): boss shuffle me queue ke kahin peeche
+    // pad jata tha aur cap 9 ke peeche atka rehta tha — cutscene tab
+    // aata jab aadhi wave mar chuki hoti. Boss pehli baar wave ke
+    // SABSE PEHLE spawn hoga, entry cutscene wave shuru hote hi.
+    if (!this._bossIntroduced) {
+      const bi = this.toSpawn.indexOf('skeleton');
+      if (bi > 0) { this.toSpawn.splice(bi, 1); this.toSpawn.unshift('skeleton'); }
+    }
+    this._bossWaitT = 0;
     this.spawnTimer = 0;
     this.breakActive = false;
     if (this.game && this.game.notify) {
@@ -2081,7 +2127,12 @@ class ZombieManager {
   }
 
   updateWaveHUD() {
-    const left = this.zombies.filter((z) => z.alive).length + this.toSpawn.length;
+    // v3.87 BUG FIX (Zakariya: wave 1 khatm par 1 LEFT, wave 2 par
+    // 2 LEFT dikhta raha): marte hue (dying) zombie ka alive flag
+    // death animation khatm hone tak true rehta hai, isliye aakhri
+    // kill par LEFT 1 (do ek saath mare to 2) atka dikhta tha.
+    // Dying zombie mara hua hai — LEFT me nahi ginega.
+    const left = this.zombies.filter((z) => z.alive && z.state !== 'dying').length + this.toSpawn.length;
     const wave = Math.max(1, this.wave);
     // Icon-chip HUD (v3.8): separate number spans; fall back to the legacy
     // single text if the chips are missing.
@@ -2149,10 +2200,24 @@ class ZombieManager {
     if (this.loaded && this.toSpawn.length > 0 && aliveNow < 9) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        const idx = this.toSpawn.findIndex((k) => this._typeReady(k));
+        // v3.87: boss entry pending ho to sirf boss spawn hoga, baaki
+        // queue uske peeche rukegi — warna ready type boss se pehle
+        // nikal jate aur cutscene wave ke beech me aata. Boss type
+        // ready na ho to 15s tak intezaar (load fail ho to wave atke
+        // nahi, phir aam spawn chal padega aur boss ready hote hi aayega).
+        const bossPending = !this._bossIntroduced && this.toSpawn.includes('skeleton');
+        let idx = -1;
+        if (bossPending && (this._bossWaitT || 0) < 15) {
+          this._bossWaitT = (this._bossWaitT || 0) + dt;
+          const bi = this.toSpawn.indexOf('skeleton');
+          if (this._typeReady('skeleton')) idx = bi;
+        } else {
+          idx = this.toSpawn.findIndex((k) => this._typeReady(k));
+        }
         if (idx >= 0) {
           this.spawnTimer = 0.55;
           this.spawnOne(this.toSpawn.splice(idx, 1)[0]);
+          this.updateWaveHUD();
         }
         // else: no ready type yet — retry next frame (timer stays <= 0)
       }
@@ -2166,6 +2231,7 @@ class ZombieManager {
         if (this.game && this.game.notify) {
           this.game.notify(`WAVE ${this.wave} CLEARED — NEXT WAVE IN 5s`);
         }
+        this.updateWaveHUD(); // v3.87: break me LEFT 0 dikhe, atka number nahi
       }
     }
     if (this.breakActive && this.loaded) {
@@ -2198,6 +2264,7 @@ class ZombieManager {
         // Remove its meshes from the raycast list
         this.hitMeshes = this.hitMeshes.filter((m) => m.userData.zombie !== z);
         this.zombies.splice(i, 1);
+        this.updateWaveHUD(); // v3.87: corpse hatne par bhi LEFT fresh
       }
     }
 
