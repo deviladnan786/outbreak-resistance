@@ -3930,6 +3930,27 @@ class PlayerOperator {
           targets.push(...window.game.environment.shootables);
         }
         const hits = this._shotRaycaster.intersectObjects(targets, false);
+        // v3.95 near-miss: goli sprinter ke bagal se guzre (hit na ho)
+        // to wo side dive karke jagah badalta hai.
+        if (window.game && window.game.zombieManager) {
+          const ray = this._shotRaycaster.ray;
+          const hitZombie = hits.length && hits[0].object.userData ? hits[0].object.userData.zombie : null;
+          for (const z of window.game.zombieManager.zombies) {
+            if (z.typeKey !== 'parasite' || !z.alive || z === hitZombie) continue;
+            const center = new THREE.Vector3(z.scene.position.x, z.scene.position.y + 1.1, z.scene.position.z);
+            const toC = center.clone().sub(ray.origin);
+            const along = toC.dot(ray.direction);
+            if (along < 2 || along > 30) continue;
+            if (hits.length && along > hits[0].distance + 0.5) continue;
+            const closest = ray.origin.clone().addScaledVector(ray.direction, along);
+            const miss = closest.distanceTo(center);
+            if (miss > z.cfg.radius && miss < z.cfg.radius + 0.22) {
+              const sideVec = closest.clone().sub(center);
+              const side = Math.sign(ray.direction.x * sideVec.z - ray.direction.z * sideVec.x) || 1;
+              if (z.onBulletNearMiss) z.onBulletNearMiss(side);
+            }
+          }
+        }
         if (hits.length > 0) {
           const h = hits[0];
           hitDist = h.distance;

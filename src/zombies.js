@@ -66,7 +66,7 @@ const _loadFailedUrls = new Set();
 // badle, SIRF ye number badhao, browser purani save file chhod ke nayi
 // download kar lega. Code version (?v=3.92 index.html me) alag hai;
 // use badalne se assets dobara download nahi hote.
-const _ASSET_V = '1';
+const _ASSET_V = '2'; // v3.95 naye animation clips
 function _assetUrl(url) {
   if (typeof url !== 'string' || url.indexOf('assets/') === -1) return url;
   if (/[?&]v=/.test(url)) return url;
@@ -402,8 +402,8 @@ const ZOMBIE_TYPES = {
   walker: {
     file: 'assets/zombies/fbx/revenant.fbx',
     speed: 0.52, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
-    chase: 'walk_revenant', attack: 'attack_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
-    attackWindup: 0.45, attackDur: 0.9
+    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 1.25, attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
+    attackWindup: 0.45, attackDur: 0.9, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
     file: 'assets/zombies/fbx/prisoner.fbx',
@@ -412,15 +412,15 @@ const ZOMBIE_TYPES = {
     // v3.51: Mixamo "Male Drunk Walk" (Zakariya circled pick) — natural
     // ~1.15 m/s, so 1.35 m/s at ~1.17x: sach me tez, kandhe jhatke nahi,
     // slow-motion bhi nahi (v3.49 run clip rejected for that).
-    chase: 'walk_drunk', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
-    attackWindup: 0.45, attackDur: 0.9
+    chase: 'walk_drunk', chaseWave2: 'running', speedWave2: 1.45, attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    attackWindup: 0.45, attackDur: 0.9, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   zombiegirl: {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
     speed: 0.72, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     crawlSpeed: 0.24,
-    chase: 'walk_zombie', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl', // v3.49 walk_zombie 1.36x
-    attackWindup: 0.4, attackDur: 0.85
+    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 1.3, attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl', // v3.49 walk_zombie 1.36x
+    attackWindup: 0.4, attackDur: 0.85, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   // --- fast (sprinter role) ---
   parasite: {
@@ -430,7 +430,7 @@ const ZOMBIE_TYPES = {
     // ke saath max ~1.23x) — pair phislega/jerk nahi hoga. Player
     // sprint 5.8 hai, sprinter usse dheema hi rahega.
     speed: 3.7, hp: 80, dmg: 8, range: 1.4, radius: 0.45, xp: 10, legHp: 90,
-    chase: 'run', attack: 'lunge', hit: 'hit_feral', death: 'death_feral', crawl: 'crawl',
+    chase: 'fast_run', // v3.95 Fast Run natural ~3.34, 3.7 par rate ~1.11 pair nahi phislega attack: 'lunge', hit: 'hit_feral', death: 'death_feral', crawl: 'crawl',
     attackWindup: 0.3, attackDur: 0.7
   },
   // --- boss (brute role, replaced) ---
@@ -445,8 +445,8 @@ const ZOMBIE_TYPES = {
   // reaching attack range (roar -> run at 2.2 m/s -> jump).
   skeleton: {
     file: 'assets/zombies/fbx/skeleton.fbx',
-    speed: 0.70, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
-    chase: 'walk', attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
+    speed: 1.15, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
+    chase: 'mutant_walk', // v3.95 Mutant Walking natural ~1.18 x scale1.32, 1.15 par rate ~0.74 bhaari dheera attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
     attackWindup: 1.0, attackDur: 2.43,
     attackAltWindup: 0.6, attackAltDur: 1.2,
     // v3.22 — BOSS HEIGHT: 2.5m tall (head and shoulders above Leon's
@@ -462,12 +462,12 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 0.65, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
-    crawlSpeed: 0.66, // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
+    speed: 1.25, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    crawlSpeed: 1.15, // v3.95 Running Crawl natural ~1.44, buddha tez rengta // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
     // v3.51: Mixamo "Male Injured Walk" (Zakariya circled pick) — limp
     // chaal buddha par fit, natural ~0.52, 0.65 m/s at ~1.25x smooth.
-    chase: 'walk_injured', attack: 'attack', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
-    attackWindup: 0.45, attackDur: 0.9
+    chase: 'running', attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'running_crawl',
+    attackWindup: 0.45, attackDur: 0.9, attackAltWindup: 0.74, attackAltDur: 1.19
   }
 };
 
@@ -547,7 +547,16 @@ const ZOMBIE_CLIPS = {
   // small hop, deep crouch, big airborne jump, landing crouch, stand.
   // 96 frames / 3.20s. Boss-only, played in the enrage sequence
   // (roar -> run -> jump). Deferred clip.
-  jump: 'jump.fbx'
+  jump: 'jump.fbx',
+  // v3.95 Zakariya Mixamo picks (mixamorig9: prefix strip, punch/jump trim)
+  mutant_walk: 'mutant_walk.fbx',
+  fast_run: 'fast_run.fbx',
+  running: 'running.fbx',
+  running_revenant: 'running_revenant.fbx',
+  running_crawl: 'running_crawl.fbx',
+  zombie_punching: 'zombie_punching.fbx',
+  zombie_punching_revenant: 'zombie_punching_revenant.fbx',
+  jump_over: 'jump_over.fbx'
 };
 
 // v3.24 — EXTERNAL WebP TEXTURES. The character FBX files no longer
@@ -808,7 +817,7 @@ class Zombie {
     const bossExtra = [];
     if (this.cfg.attackAlt) bossExtra.push(this.cfg.attackAlt);
     if (this.typeKey === 'skeleton') bossExtra.push('roar', 'run', 'jump');
-    for (const clipName of [this.cfg.chase, this.cfg.attack, this.cfg.hit, this.cfg.death, this.cfg.crawl, 'lunge', ...sharedExtra, ...bossExtra]) {
+    for (const clipName of [this.cfg.chase, this.cfg.chaseWave2, this.cfg.attack, this.cfg.hit, this.cfg.death, this.cfg.crawl, 'lunge', ...(this.typeKey === 'parasite' ? ['jump_over'] : []), ...sharedExtra, ...bossExtra]) {
       const clip = manager.clips[clipName];
       if (clip) this.actions[clipName] = this.mixer.clipAction(clip);
     }
@@ -826,7 +835,7 @@ class Zombie {
     this._speedVariety = 0.97 + Math.random() * 0.06; // v3.48 narrow variety, smooth
     // v3.48: chase clip rate cap ~1.5x (1.9x = prisoner fast + shoulders jhatke-jhatke)
     this._crawlHitSlowT = 0;
-    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44, walk_drunk: 1.15, walk_injured: 0.52 };
+    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44, walk_drunk: 1.15, walk_injured: 0.52, mutant_walk: 1.18, fast_run: 3.34, running: 1.49, running_revenant: 1.49, running_crawl: 1.44 }; // v3.95 stride se measure
     const bodyS = this.cfg.scale || 1;
     const chaseAct = this.actions[this.cfg.chase];
     if (chaseAct && NATURAL[this.cfg.chase]) {
@@ -842,6 +851,13 @@ class Zombie {
     if (crawlAct && NATURAL[this.cfg.crawl]) {
       crawlAct.timeScale = (this._crawlSpeed * this._speedVariety) / (NATURAL[this.cfg.crawl] * bodyS);
     }
+    if (this.cfg.chaseWave2 && this.actions[this.cfg.chaseWave2] && NATURAL[this.cfg.chaseWave2]) {
+      this.actions[this.cfg.chaseWave2].timeScale = ((this.cfg.speedWave2 || this.cfg.speed) * this._speedVariety) / (NATURAL[this.cfg.chaseWave2] * bodyS);
+    }
+    if (this.actions['zombie_punching']) this.actions['zombie_punching'].timeScale = 1.4;
+    if (this.actions['zombie_punching_revenant']) this.actions['zombie_punching_revenant'].timeScale = 1.4;
+    if (this.actions['jump_over']) this.actions['jump_over'].timeScale = 1.25;
+    this._diveCooldown = 4 + Math.random() * 5;
     if (this.actions['run'] && this.cfg.chase !== 'run') {
       this.actions['run'].timeScale = 2.2 / NATURAL.run; // boss enrage run
     }
@@ -887,10 +903,14 @@ class Zombie {
 
   // Current chase clip + speed: crawl clip at 40% speed once crippled.
   chaseClip() {
-    return this.crawling ? this.cfg.crawl : this.cfg.chase;
+    if (this.crawling) return this.cfg.crawl;
+    // v3.95 wave2+ aam zombie haath aage daudte (walker apni retargeted)
+    if (this.wave >= 2 && this.cfg.chaseWave2 && this.actions[this.cfg.chaseWave2]) return this.cfg.chaseWave2;
+    return this.cfg.chase;
   }
   speedNow() {
-    let v = (this.crawling ? (this._crawlSpeed || this.cfg.speed * 0.4) : this.cfg.speed) * (this._speedVariety || 1);
+    const base = (this.wave >= 2 && this.cfg.speedWave2) ? this.cfg.speedWave2 : this.cfg.speed;
+    let v = (this.crawling ? (this._crawlSpeed || this.cfg.speed * 0.4) : base) * (this._speedVariety || 1);
     if (this._crawlHitSlowT > 0) v *= 0.35; // shot while crawling: brief slow, stays down
     return v;
   }
@@ -1045,6 +1065,34 @@ class Zombie {
     return true;
   }
 
+  // v3.95 SPRINTER DIVE (Jump Over): daudte hue beech me dive, rukawat
+  // ke upar pakka, goli bagal se/lagne par side dive. Teleport nahi —
+  // position dive ke saath badalti hai, phir wahi se player ki taraf.
+  startDive(dirX, dirZ, speed) {
+    if (this.typeKey !== 'parasite' || this.crawling || !this.actions['jump_over']) return false;
+    if (this.state !== 'chase' && this.state !== 'hit') return false;
+    const d = Math.hypot(dirX, dirZ) || 1;
+    this._diveDirX = dirX / d; this._diveDirZ = dirZ / d;
+    this._diveSpeed = speed || 4.6;
+    const clip = this.actions['jump_over'].getClip();
+    this.stateT = (clip ? clip.duration : 1.3) / 1.25;
+    this.state = 'dive';
+    this._diveCooldown = 5 + Math.random() * 4;
+    this.scene.rotation.set(0, Math.atan2(this._diveDirX, this._diveDirZ), 0);
+    this.playOnce('jump_over', 0.08);
+    return true;
+  }
+  onBulletNearMiss(sideSign) {
+    if (this.typeKey !== 'parasite' || this.state !== 'chase' || this.crawling) return false;
+    if (this._diveCooldown > 0 || Math.random() > 0.75) return false;
+    const p = this.manager.player.position;
+    let dx = p.x - this.scene.position.x, dz = p.z - this.scene.position.z;
+    const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+    // goli jis taraf se guzri usse ulta side + aage ki taraf dive
+    const side = sideSign >= 0 ? 1 : -1;
+    return this.startDive(dx * 0.65 + (-dz) * side * 0.95, dz * 0.65 + dx * side * 0.95, 4.8);
+  }
+
   takeDamage(amount, isLegHit, legAmount, hitY) {
     if (!this.alive || this.state === 'dying') return;
     // v3.88: hawa me udte (blast) zombie ko goli/melee lage to jaan
@@ -1129,6 +1177,15 @@ class Zombie {
         this.startStumble(false);
         return;
       }
+    }
+    // v3.95 goli lagne par sprinter kabhi-kabhi side dive karke jagah badalta hai
+    if (this.typeKey === 'parasite' && !this.crawling && this.state === 'chase' &&
+        this._diveCooldown <= 0 && Math.random() < 0.65) {
+      const p = this.manager.player.position;
+      let dx = p.x - this.scene.position.x, dz = p.z - this.scene.position.z;
+      const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+      const side = Math.random() < 0.5 ? 1 : -1;
+      if (this.startDive(dx * 0.6 + (-dz) * side, dz * 0.6 + dx * side, 4.8)) return;
     }
     // HIT-LOCATION REACTIONS (v3.18, walker added v3.21): the zombie plays
     // a DIFFERENT hit animation depending on WHERE the bullet landed —
@@ -1686,6 +1743,21 @@ class Zombie {
       return true;
     }
 
+    if (this.state === 'dive') {
+      this.stateT -= dt;
+      this.scene.position.x += this._diveDirX * this._diveSpeed * dt;
+      this.scene.position.z += this._diveDirZ * this._diveSpeed * dt;
+      this.scene.position.x = Math.max(-30.6, Math.min(30.6, this.scene.position.x));
+      this.scene.position.z = Math.max(-30.6, Math.min(30.6, this.scene.position.z));
+      // rukawat ke upar se: dive me horizontal collision nahi, clip ka
+      // hips-Y arc unchai deta hai. Land hone par chase wahi se.
+      if (this.stateT <= 0) {
+        this.state = 'chase';
+        this.playClip(this.chaseClip(), 0.15);
+      }
+      return true;
+    }
+
     if (this.state === 'attack') {
       this.stateT -= dt;
       // Damage lands mid-windup ONLY if the swing really connects: the
@@ -1719,6 +1791,7 @@ class Zombie {
     // ever dies (weight 0 after a fade), playClip self-heals it instead of
     // the zombie floating in bind pose with no leg animation.
     this.playClip(this.chaseClip(), 0.1);
+    if (this._diveCooldown > 0) this._diveCooldown -= dt;
     // v3.74 gate entry: pehle gate ke andar wala waypoint, phir player
     let px = player.position.x, pz = player.position.z;
     if (this.entryTarget) {
@@ -1730,6 +1803,30 @@ class Zombie {
     const dx = px - this.scene.position.x;
     const dz = pz - this.scene.position.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
+    // v3.95 sprinter dive: saamne rukawat ho to pakka upar se, warna
+    // beech raaste me kabhi-kabhi random dive (player ke paas nahi).
+    if (this.typeKey === 'parasite' && !this.crawling && !this.entryTarget &&
+        this._diveCooldown <= 0 && dist > 3.5 && dist < 20) {
+      const fdx = dx / dist, fdz = dz / dist;
+      let obstacleAhead = false;
+      const env = this.manager.environment;
+      if (env && env.obstacles) {
+        const ax = this.scene.position.x + fdx * 1.7, az = this.scene.position.z + fdz * 1.7;
+        for (const obs of env.obstacles) {
+          if (obs.disabled || obs.playerOnly || obs.isWalkablePlatform) continue;
+          if ((obs.height || 0) > 1.7 || (obs.height || 0) < 0.4) continue;
+          const rot = obs.rotY || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+          const ox = ax - obs.x, oz = az - obs.z;
+          const lx = ox * cos - oz * sin, lz = ox * sin + oz * cos;
+          if (Math.abs(lx) <= obs.width / 2 + 0.2 && Math.abs(lz) <= obs.depth / 2 + 0.2) { obstacleAhead = true; break; }
+        }
+      }
+      if (obstacleAhead) { if (this.startDive(fdx, fdz, 5.0)) return true; }
+      else if (dist > 6 && Math.random() < dt * 0.10) {
+        const side = Math.random() < 0.5 ? 1 : -1;
+        if (this.startDive(fdx * 0.8 + (-fdz) * side * 0.6, fdz * 0.8 + fdx * side * 0.6, 4.8)) return true;
+      }
+    }
     // BOSS SPOT ROAR + ENRAGE (v3.22b, skeleton only): he roars the
     // first time he SPOTS the player (within ~15m, in his forward arc).
     // Facing is read BEFORE he turns to face the player this frame, so
@@ -1996,7 +2093,7 @@ class ZombieManager {
   _clipsReady(key) {
     const cfg = ZOMBIE_TYPES[key];
     if (!cfg) return false;
-    const need = [cfg.chase, cfg.attack, cfg.death, cfg.attackAlt,
+    const need = [cfg.chase, cfg.chaseWave2, cfg.attack, cfg.death, cfg.attackAlt, cfg.crawl, key === 'parasite' ? 'jump_over' : null,
       key === 'walker' ? 'dying_lying_revenant' : 'dying_lying'].filter(Boolean);
     return need.every((c) => !!this.clips[c]);
   }
@@ -2222,7 +2319,7 @@ class ZombieManager {
       sharedNames = new Set([...sharedNames].filter((n) => s.has(n)));
     }
     const revenantNames = namesByType['walker'] || new Set();
-    const revenantClips = new Set(['walk_revenant', 'attack_revenant', 'hit_revenant', 'death_revenant', 'crawl_revenant']);
+    const revenantClips = new Set(['walk_revenant', 'attack_revenant', 'hit_revenant', 'death_revenant', 'crawl_revenant', 'running_revenant', 'zombie_punching_revenant']);
     let dropped = 0, kept = 0;
     for (const [name, clip] of Object.entries(this.clips)) {
       const allowed = revenantClips.has(name) ? revenantNames : sharedNames;
