@@ -596,16 +596,21 @@ const ESSENTIAL_CLIPS = ['walk_revenant', 'attack_revenant', 'death_revenant',
 const WAVE1_CLIPS = ESSENTIAL_CLIPS;
 const BACKGROUND_CLIPS = Object.keys(ZOMBIE_CLIPS).filter((c) => !ESSENTIAL_CLIPS.includes(c));
 
-// Mixed waves — never a single type. Shamblers from wave 1, the fast
-// parasite joins wave 2, the skeleton boss joins wave 3.
+// v3.86 Zakariya approved wave counts: ladai shuru se bhari lage —
+// Wave 1 = 11, Wave 2 = 17 (sprinter saath), Wave 3 = 24 (Bone
+// Brute saath), uske baad har wave badhti hai. Mixed waves — never
+// a single type. Ek saath cap spawn queue me hai (phone smooth).
 function waveComp(n) {
+  if (n === 1) return { walker: 5, prisoner: 3, zombiegirl: 3, parasite: 0, skeleton: 0, romero: 0 };
+  if (n === 2) return { walker: 6, prisoner: 4, zombiegirl: 3, parasite: 2, skeleton: 0, romero: 2 };
+  if (n === 3) return { walker: 7, prisoner: 5, zombiegirl: 4, parasite: 3, skeleton: 1, romero: 4 };
   return {
-    walker: 2 + Math.floor(n / 2),
-    prisoner: 1 + Math.floor((n - 1) / 2),
-    zombiegirl: 1 + Math.floor((n - 1) / 2),
-    parasite: n >= 2 ? 1 + Math.floor(n / 2) : 0,
-    skeleton: n >= 3 ? Math.floor((n - 1) / 2) : 0,
-    romero: n >= 2 ? 1 + Math.floor((n - 1) / 2) : 0
+    walker: 7 + (n - 3),
+    prisoner: 5 + Math.floor((n - 2) / 2),
+    zombiegirl: 4 + Math.floor((n - 2) / 2),
+    parasite: 3 + Math.floor((n - 2) / 2),
+    skeleton: 1 + Math.floor((n - 3) / 2),
+    romero: 4 + Math.floor((n - 2) / 2)
   };
 }
 
@@ -2000,10 +2005,13 @@ class ZombieManager {
     // lateral offset chhota taaki toote kinaron se takraye nahi
     const lat = (Math.random() - 0.5) * 0.7;
     const perpX = g.iz, perpZ = g.ix;
-    const x = g.x - g.ix * 4.6 + perpX * lat;
-    const z = g.z - g.iz * 4.6 + perpZ * lat;
+    // v3.86: gate ke bilkul paas se spawn (1.7m bahar, andheri gufa
+    // ke andar hi) — zombie nikalta turant dikhta hai, chal ki speed
+    // wahi hai. Pehle 4.6m andar se aata tha, ladai der se shuru hoti thi.
+    const x = g.x - g.ix * 1.7 + perpX * lat;
+    const z = g.z - g.iz * 1.7 + perpZ * lat;
     const zombie = new Zombie(this, typeKey, x, z, this.wave);
-    zombie.entryTarget = { x: g.x + g.ix * 4.6 + perpX * lat * 0.5, z: g.z + g.iz * 4.6 + perpZ * lat * 0.5 };
+    zombie.entryTarget = { x: g.x + g.ix * 3.4 + perpX * lat * 0.5, z: g.z + g.iz * 3.4 + perpZ * lat * 0.5 };
     zombie.scene.rotation.y = Math.atan2(g.ix, g.iz);
     this.zombies.push(zombie);
     if (this.environment.warnGate) this.environment.warnGate(pick.i);
@@ -2134,12 +2142,16 @@ class ZombieManager {
     // A deferred type whose files are still downloading/warming stays
     // queued; the next READY type spawns instead, so one slow download
     // never blocks the wave.
-    if (this.loaded && this.toSpawn.length > 0) {
+    // v3.86: lagatar gate se aayen (0.55s gap), par ek saath cap 9
+    // zinda zombie — phone smooth rahe. Cap full ho to queue rukti
+    // hai, jaise marte jayenge naye nikalte jayenge.
+    const aliveNow = this.zombies.reduce((a, z) => a + ((z.alive && z.state !== 'dying') ? 1 : 0), 0);
+    if (this.loaded && this.toSpawn.length > 0 && aliveNow < 9) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         const idx = this.toSpawn.findIndex((k) => this._typeReady(k));
         if (idx >= 0) {
-          this.spawnTimer = 0.7;
+          this.spawnTimer = 0.55;
           this.spawnOne(this.toSpawn.splice(idx, 1)[0]);
         }
         // else: no ready type yet — retry next frame (timer stays <= 0)
