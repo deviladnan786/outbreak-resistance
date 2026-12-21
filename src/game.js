@@ -1700,7 +1700,8 @@ class OutbreakGame {
 
   // ================================================================
   // v3.81 STEP 3 — BOSS ENTRY CUTSCENE (boss pehli baar, wave 3).
-  // 4.6s in-engine: camera gate par, boss andheri gufa se daud ke
+  // v3.94 Zakariya: entry rushed lagri thi — ab ~7.2s araam se,
+  // camera dheere, boss ka wazan mehsoos ho. In-engine: camera gate par, boss andheri gufa se daud ke
   // deewaar todta hai (malba/dhool, bada gap), naam bade aksharon me,
   // roar, phir camera player par wapas aur khel shuru. Skip button
   // hamesha. Cutscene me player + baaki zombie + timer ruke rehte
@@ -1752,24 +1753,24 @@ class OutbreakGame {
       boss.scene.position.x = gate.x + gate.ix * d;
       boss.scene.position.z = gate.z + gate.iz * d;
     };
-    if (t < 0.8) {
-      // camera player se gate ki taraf
-      const f = Math.min(1, t / 0.8);
+    if (t < 1.4) {
+      // camera player se gate ki taraf — dheere, araam se
+      const f = Math.min(1, t / 1.4);
       this.camera.position.lerpVectors(cs.prevCamPos, cs.camPos, f * f * (3 - 2 * f));
       this.camera.lookAt(cs.lookAt);
       setBossDist(ease(cs.bossFrom, -3.0, f));
       if (boss.mixer) boss.mixer.update(dt);
-    } else if (t < 1.35) {
+    } else if (t < 2.4) {
       // boss gufa se daud ke deewaar ki taraf
       if (!cs.charging) {
         cs.charging = true;
         boss.playClip('run', 0.08);
-        if (boss.actions['run']) boss.actions['run'].timeScale = 1.85;
+        if (boss.actions['run']) boss.actions['run'].timeScale = 1.3; // v3.94 dheera bhaari charge, rushed nahi
         if (window.soundEngine && window.soundEngine.playZombieAttack) {
           window.soundEngine.playZombieAttack('skeleton');
         }
       }
-      const f = (t - 0.8) / 0.55;
+      const f = (t - 1.4) / 1.0;
       setBossDist(ease(-3.0, -0.35, f * f));
       this.camera.position.copy(cs.camPos);
       this.camera.lookAt(cs.lookAt);
@@ -1783,16 +1784,16 @@ class OutbreakGame {
         this.addTrauma(0.85);
         if (window.soundEngine && window.soundEngine.playWallBreak) window.soundEngine.playWallBreak();
         this.showThreatBanner('BONE BRUTE', 'BOSS — IT BREAKS THROUGH WALLS', // v3.82 asal zombie naam (SKELETON model file naam tha)
-          { kicker: 'WARNING', boss: true, dur: 4200 });
+          { kicker: 'WARNING', boss: true, dur: 5600 });
         boss.playClip('run', 0.05);
       }
-      if (t < 2.1) {
+      if (t < 3.6) {
         // boss toote gap se andar aata hai, raftaar kam hoti hai
-        const f = (t - 1.35) / 0.75;
+        const f = (t - 2.4) / 1.2;
         setBossDist(ease(-0.35, cs.bossTo, 1 - Math.pow(1 - f, 2)));
         if (boss.mixer) boss.mixer.update(dt);
-      } else if (t < 3.9) {
-        // ruk ke roar — camera dheere paas jata hai
+      } else if (t < 5.9) {
+        // ruk ke roar, araam se — boss hai, pal bhar ruke — camera dheere paas jata hai
         if (!cs.roared) {
           cs.roared = true;
           setBossDist(cs.bossTo);
@@ -1806,17 +1807,17 @@ class OutbreakGame {
         }
         if (boss.mixer) boss.mixer.update(dt);
       }
-      if (t < 3.9) {
-        const push = Math.min(1, Math.max(0, (t - 1.35) / 2.55));
+      if (t < 5.9) {
+        const push = Math.min(1, Math.max(0, (t - 2.4) / 3.5));
         this.camera.position.lerpVectors(cs.camPos,
           new THREE.Vector3(
             gate.x + gate.ix * 8.2 + gate.iz * 3.6, 2.6,
             gate.z + gate.iz * 8.2 + gate.ix * 3.6),
           push * 0.55);
         this.camera.lookAt(boss.scene.position.x, 1.8, boss.scene.position.z);
-      } else if (t < 4.6) {
-        // camera player par wapas
-        const f = (t - 3.9) / 0.7;
+      } else if (t < 7.2) {
+        // camera player par wapas — dheere
+        const f = (t - 5.9) / 1.3;
         const from = new THREE.Vector3(
           gate.x + gate.ix * 8.2 + gate.iz * 3.6, 2.6,
           gate.z + gate.iz * 8.2 + gate.ix * 3.6);
