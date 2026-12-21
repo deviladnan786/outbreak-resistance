@@ -16,19 +16,12 @@
  * (fast) / skeleton (boss). The old sprinter + brute are REMOVED.
  * Three.js r128, classic script (global THREE).
  *
- * LEG DAMAGE (the cripple system):
- * Each zombie has a separate legHp pool. A bullet that strikes below hip
- * height (~0.9m) damages the legs as well as the body. legDamagePct is the
- * % of legHp lost. Thresholds depend on the WAVE the zombie spawned in —
- * later waves are tougher and keep standing longer:
- *   Wave 1: 45% leg damage -> stumble; 80% -> stumble, then CRAWL
- *   Wave 2: 50% -> stumble then stand back up; 85% -> stumble, then CRAWL
- *   Wave 3+: 55% -> stumble then stand back up; 95% -> stumble, then CRAWL
- * One leg bullet is only 34 leg damage (at most 37.8% of any legHp pool),
- * so it can never stumble or cripple a zombie by itself (v4.04).
- * Crawling zombies are slower (40% speed) and lower (shorter hitbox) but
- * still chase and attack — leg shots slow the horde, they don't delete it.
- * Leg shots do only 25% BODY damage (see player.js) but FULL leg damage.
+ * LEG DAMAGE (the cripple system, v4.05 Zakariya rule):
+ * A zombie drops into CRAWL from a leg hit ONLY when its HP is already
+ * at 30% or below at the moment the leg bullet lands. Above 30% HP a
+ * leg hit just does its damage — no crawl, no stumble — even for the
+ * boss at full HP. (Buddha/romero still spawns crawling: his identity.)
+ * Leg shots do only 25% BODY damage (see player.js).
  */
 
 // =========================================================================
@@ -457,8 +450,10 @@ const ZOMBIE_TYPES = {
   // reaching attack range (roar -> run at 2.2 m/s -> jump).
   skeleton: {
     file: 'assets/zombies/fbx/skeleton.fbx',
-    speed: 1.15, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
-    // v3.95 Mutant Walking natural ~1.18 x scale1.32, 1.15 par rate ~0.74 bhaari dheera
+    speed: 1.55, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
+    // v4.05 Zakariya: mutant walk slow-motion lag rahi thi — 1.15 par
+    // clip rate ~0.74 tha. 1.55 par rate ~1.0 (clip ki asal raftaar),
+    // speed = rate x natural x scale, pair planted, phislega nahi.
     chase: 'mutant_walk', attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
     attackWindup: 0.92, attackDur: 2.43,
     attackAltWindup: 0.45, attackAltDur: 1.2,
@@ -660,27 +655,12 @@ function waveComp(n) {
   };
 }
 
-// Leg-damage thresholds per wave: returns 'crawl', 'stumble' or null.
-// v4.04 Zakariya: pair par EK goli se zombie let-ke crawl karne lagta tha.
-// Ek leg goli = 34 leg damage; sabse chhota legHp pool sprinter ka 90 hai,
-// yani ek goli zyada-se-zyada 37.8% pair HP kam karti hai. Isliye stumble
-// aur crawl dono thresholds isse upar rakhe hain — pair HP kai goliyon se
-// jama hokar kam hoga tabhi ladkhadana/rengna hoga, ek goli par kabhi nahi.
-function legThresholdResult(wave, pct) {
-  if (wave <= 1) {
-    if (pct >= 80) return 'crawl';
-    if (pct >= 45) return 'stumble';
-    return null;
-  }
-  if (wave === 2) {
-    if (pct >= 85) return 'crawl';
-    if (pct >= 50) return 'stumble';
-    return null;
-  }
-  // wave 3+
-  if (pct >= 95) return 'crawl';
-  if (pct >= 55) return 'stumble';
-  return null;
+// v4.05 Zakariya: rengna sirf tab jab HP 30% ya usse kam bachi ho
+// AUR pair par goli lage. Full HP boss ek pair-goli par rengne laga
+// tha — purana legHp threshold system hata diya. HP is goli se pehle
+// ki dekhi jaati hai: 30% se upar hai to pair-goli sirf damage karegi.
+function legHitCrawls(hpBefore, maxHp) {
+  return maxHp > 0 && (hpBefore / maxHp) <= 0.30;
 }
 
 class Zombie {
@@ -1329,6 +1309,15 @@ class Zombie {
       if (this.hp <= 0 && this.typeKey !== 'skeleton') this._blastLethal = true;
       return;
     }
+    const _hpBeforeHit = this.hp; // v4.05: crawl rule is goli se pehle ki HP par
+    // v4.05 Zakariya: kamzor zombie crawl se pehle pura dead na ho
+    // jaye. Jo pair-goli crawl trigger karegi wo jaan 1 par rok degi,
+    // maregi nahi — pehle rengta dikhega, agli goli se marega.
+    const _relYPre = (hitY !== undefined && hitY !== null) ? hitY - this.scene.position.y : 1.2;
+    if (isLegHit && !this.crawling && _relYPre < this.groinY &&
+        legHitCrawls(_hpBeforeHit, this.maxHp) && amount >= this.hp) {
+      amount = Math.max(0, this.hp - 1);
+    }
     this.hp -= amount;
     this._drawHpBar();
     const isWalker = this.typeKey === 'walker';
@@ -1385,29 +1374,16 @@ class Zombie {
       this.manager.onZombieKilled(this);
       return;
     }
-    // Leg damage: a hit below hip height also hurts the legs. Crossing a
-    // wave threshold stumbles the zombie, and at the crawl threshold it
-    // drops into crawl mode for good. legAmount is the full weapon damage
-    // (leg shots do 25% BODY damage so the zombie survives long enough
-    // to be crippled instead of just dying).
+    // Leg damage (v4.05 Zakariya): pair par goli tabhi rengayegi jab
+    // HP pehle se 30% ya kam ho. 30% se upar (full HP boss bhi) pair
+    // goli sirf damage karegi — crawl/stumble bilkul nahi.
     const _relY0 = (hitY !== undefined && hitY !== null) ? hitY - this.scene.position.y : 1.2;
-    // v4.02 Zakariya: pet/hip/groin band (0.78-1.12) me goli lage to
-    // pet/groin animation hi ho — pair wala stumble/crawl trigger na
-    // ho. Jaangh/pair sirf 0.78 se neeche lage tabhi rengna/ladkhadana.
-    if (isLegHit && !this.crawling && _relY0 < this.groinY) {
-      const legDmg = (legAmount !== undefined && legAmount !== null) ? legAmount : amount;
-      this.legHp = Math.max(0, this.legHp - legDmg);
-      const pct = (this.legHpMax - this.legHp) / this.legHpMax * 100;
-      const res = legThresholdResult(this.wave, pct);
-      if (res === 'crawl') {
-        this.startStumble(true);
-        return;
-      }
-      if (res === 'stumble' && !this.stumbled) {
-        this.stumbled = true;
-        this.startStumble(false);
-        return;
-      }
+    // Pet/hip/groin band me goli lage to pet animation hi ho, pair
+    // wala crawl trigger na ho. Jaangh/pair sirf groinY se neeche.
+    if (isLegHit && !this.crawling && _relY0 < this.groinY &&
+        legHitCrawls(_hpBeforeHit, this.maxHp)) {
+      this.startStumble(true);
+      return;
     }
     // v4.00 Zakariya: ek goli lagte hi sprinter dusri direction dive
     // kare, pakka (random nahi). Khuli taraf chunta hai jahan deewaar
