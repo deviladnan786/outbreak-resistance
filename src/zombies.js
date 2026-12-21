@@ -403,7 +403,7 @@ const ZOMBIE_TYPES = {
     file: 'assets/zombies/fbx/revenant.fbx',
     speed: 0.52, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     // v3.97 running natural 1.49, speedWave2 rate ~1.24
-    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 2.45, attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
+    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 3.05, // v4.02 rate ~0.78, slow-mo nahi attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
     attackWindup: 0.95, attackDur: 1.3, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
@@ -421,7 +421,7 @@ const ZOMBIE_TYPES = {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
     speed: 0.72, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     crawlSpeed: 0.24,
-    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 2.35, attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 2.95, // v4.02 rate ~0.76 attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.95, attackDur: 1.3, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   // --- fast (sprinter role) ---
@@ -467,7 +467,7 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 2.55, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130, // v3.97 romero running rate ~1.31
+    speed: 3.15, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130, // v4.02 running rate ~0.81 (buddha rengta hai, ye khade chase ki speed)
     crawlSpeed: 1.75, // v3.95 Running Crawl natural ~1.44, buddha tez rengta // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
     // v3.51: Mixamo "Male Injured Walk" (Zakariya circled pick) — limp
     // chaal buddha par fit, natural ~0.52, 0.65 m/s at ~1.25x smooth.
@@ -521,7 +521,11 @@ const ZOMBIE_CLIPS = {
   zombie_dying: 'zombie_dying.fbx',
   zombie_biting: 'zombie_biting.fbx',
   dying_lying: 'dying_lying.fbx',
-  kip_up: 'kip_up.fbx',
+  kip_up: 'kip_up.fbx', // BOSS ONLY — aam zombie par kabhi nahi (v4.02 Zakariya)
+  // v4.02 Zakariya: blast ke baad aam zombie boss wali kip-up se uth
+  // raha tha, galat. Ye asal Zombie Stand Up (peeth ke bal let kar
+  // uthna, pack-demo n21) aam zombie ki apni uthne wali animation hai.
+  zombie_stand_up: 'zombie_stand_up.fbx',
   walk_zombie: 'walk_zombie.fbx',
   walk_creeping: 'walk_creeping.fbx',
   // v3.51 — Mixamo circled Walking clips (mixamorig9: prefix stripped
@@ -547,7 +551,7 @@ const ZOMBIE_CLIPS = {
   zombie_dying_revenant: 'zombie_dying_revenant.fbx',
   zombie_biting_revenant: 'zombie_biting_revenant.fbx',
   dying_lying_revenant: 'dying_lying_revenant.fbx',
-  kip_up_revenant: 'kip_up_revenant.fbx',
+  zombie_stand_up_revenant: 'zombie_stand_up_revenant.fbx', // walker rig par retarget
   // v3.22b — boss jump: Mixamo "Mutant Jumping" (Mutant Eagle Jump,
   // downloaded on the skeleton boss himself). Hop-then-big-jump:
   // small hop, deep crouch, big airborne jump, landing crouch, stand.
@@ -696,8 +700,14 @@ class Zombie {
     // up (the boss kip-ups instead). Thresholds re-arm after each fall.
     this.upperDmg = 0;
     this.groinDmg = 0;
-    this.nextUpperFallAt = 0.7 * this.maxHp;
-    this.nextGroinFallAt = 0.7 * this.maxHp;
+    // v4.02 Zakariya: kandhe/chest par goli lage to shoulder animation
+    // usi goli par dikhe, pet/groin par pet wali usi goli par. Pehle
+    // 70% HP usi zone me jama karna padta tha — 2-3 goli lagti thi aur
+    // aksar zombie pehle mar jata tha, animation dikhti hi nahi thi.
+    // Ab pehli sahi-zone goli (34 body damage) par animation; dobara
+    // girne ke liye phir 70% HP jama karna hoga (har goli par nahi girega).
+    this.nextUpperFallAt = 34;
+    this.nextGroinFallAt = 34;
     this._hitAlt = 0; // alternates hit_reaction / cfg.hit so hits vary
     // v3.23 — HP-GATED FLINCH: the normal body-hit reaction only plays
     // when HP crosses 75%/50%/25% of max — otherwise the zombie takes
@@ -722,10 +732,19 @@ class Zombie {
     // Hit-location thresholds scale with body height — the boss's head
     // is at ~2.4m, so his headshot line is higher than a normal
     // zombie's (a shot at 1.8m is his chest, not a headshot).
+    // v4.02 Zakariya asal body proportions (~1.8m zombie):
+    //   sir        > 1.50m
+    //   kandha/chest 1.12-1.50m  -> shoulder animation
+    //   pet        0.92-1.12m    -> pet wali animation (chest se neeche)
+    //   hip/groin  0.78-0.92m    -> pet/groin wali animation
+    //   jaangh/pair < 0.78m      -> ladkhadana / rengna
+    // Pehle chest band 1.25 se shuru tha aur zombie jhuka chalta hai,
+    // isliye chest par mari goli 1.12-1.25 band me pet wali animation
+    // chala deti thi aur kandhe wali dikhti hi nahi thi.
     this.headshotY = 1.5 * bodyScale;
-    this.legY = 0.80 * bodyScale;
-    this.upperY = 1.25 * bodyScale;
-    this.groinY = 0.80 * bodyScale;
+    this.legY = 0.78 * bodyScale;
+    this.upperY = 1.12 * bodyScale;
+    this.groinY = 0.78 * bodyScale;
     this.scene.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true;
@@ -811,9 +830,11 @@ class Zombie {
     // versions (v3.21) — shared clips collapse his auto-rigged skeleton,
     // so he only ever plays his own retargeted clips. NO kip_up for the
     // walker (boss-only); after a fall he resumes his chase clip.
+    // v4.02: kip_up sirf boss (skeleton) ko; aam zombie ko apni
+    // zombie_stand_up, walker ko uska retargeted version.
     const sharedExtra = this.typeKey === 'walker' ?
-      ['shoulder_hit_fall_revenant', 'groin_hit_revenant', 'zombie_dying_revenant', 'zombie_biting_revenant', 'dying_lying_revenant', 'kip_up_revenant'] :
-      ['shoulder_hit_fall', 'groin_hit', 'zombie_dying', 'zombie_biting', 'dying_lying', 'kip_up'];
+      ['shoulder_hit_fall_revenant', 'groin_hit_revenant', 'zombie_dying_revenant', 'zombie_biting_revenant', 'dying_lying_revenant', 'zombie_stand_up_revenant'] :
+      ['shoulder_hit_fall', 'groin_hit', 'zombie_dying', 'zombie_biting', 'dying_lying', this.typeKey === 'skeleton' ? 'kip_up' : 'zombie_stand_up'];
     // v3.22b — boss extras: his alternate attack ('slam'), his roar
     // clip (spot roar + enrage roar), the shared 'run' clip (enrage
     // run), and the 'jump' clip slot (Mixamo "Mutant Jumping" — wired
@@ -841,7 +862,7 @@ class Zombie {
     this._speedVariety = 0.97 + Math.random() * 0.06; // v3.48 narrow variety, smooth
     // v3.48: chase clip rate cap ~1.5x (1.9x = prisoner fast + shoulders jhatke-jhatke)
     this._crawlHitSlowT = 0;
-    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44, walk_drunk: 1.15, walk_injured: 0.52, mutant_walk: 1.18, fast_run: 4.9, running: 3.9, running_revenant: 3.9, running_crawl: 2.0 }; // v3.95 stride se measure
+    const NATURAL = { walk: 0.34, walk_zombie: 0.53, walk_creeping: 0.32, walk_revenant: 0.34, run: 3.10, crawl: 0.44, crawl_revenant: 0.44, walk_drunk: 1.15, walk_injured: 0.52, mutant_walk: 1.18, fast_run: 4.9, running: 3.9, running_revenant: 3.9, running_crawl: 2.0 }; // v3.95 stride se measure; v4.02 Zakariya: common running rate 0.60-0.65 slow-motion lag raha tha, ground speed badha kar rate ~0.76-0.81 kiya — pair planted (speed=rate*natural), sprinter 4.3/0.88 sabse tez, prisoner drunk 1.35/1.17 waisa hi smooth
     const bodyS = this.cfg.scale || 1;
     const chaseAct = this.actions[this.cfg.chase];
     if (chaseAct && NATURAL[this.cfg.chase]) {
@@ -1080,6 +1101,46 @@ class Zombie {
     return true;
   }
 
+  // v4.02 Zakariya: player attack range me hai to attack animation hi
+  // lagatar chalegi. Pehle har swing ke baad state chase ho jata tha aur
+  // 1s cooldown ke dauran chalne wali animation dikhti thi, phir attack.
+  // Ab swing khatm hote hi range check karke agla attack turant shuru;
+  // player door gaya ho tabhi chase. Ek hi clip dobara aaye to use
+  // shuru se restart karo taaki haath-lagne ka damage timing clip ke
+  // saath sync rahe (playClip same action ko reset nahi karta).
+  _startAttack() {
+    this.state = 'attack';
+    this.attackCooldown = 0;
+    let atkClip = this.cfg.attack;
+    if (this.cfg.attackAlt) {
+      this._attackFlip = !this._attackFlip;
+      atkClip = this._attackFlip ? this.cfg.attackAlt : this.cfg.attack;
+    }
+    this._attackClip = atkClip;
+    const isAlt = atkClip === this.cfg.attackAlt;
+    this._attackWindup = isAlt ? (this.cfg.attackAltWindup !== undefined ? this.cfg.attackAltWindup : this.cfg.attackWindup) : this.cfg.attackWindup;
+    this._attackDur = isAlt ? (this.cfg.attackAltDur !== undefined ? this.cfg.attackAltDur : this.cfg.attackDur) : this.cfg.attackDur;
+    if (this.crawling) { this._attackWindup = 0.82; this._attackDur = 1.15; }
+    this.stateT = this._attackDur;
+    this.damageDealt = false;
+    // Crawler bite clip purana wala hi: walker apna retargeted clip,
+    // baaki zombie_biting; na mile to crawl clip (shared clip walker ko
+    // collapse karta hai, isliye walker kabhi zombie_biting nahi lega).
+    const biteClip = this.typeKey === 'walker' ? 'zombie_biting_revenant' : 'zombie_biting';
+    const clipName = this.crawling
+      ? (this.actions[biteClip] ? biteClip : this.cfg.crawl)
+      : atkClip;
+    const act = this.actions[clipName];
+    if (act && this.activeAction === act) {
+      act.reset().setLoop(THREE.LoopRepeat);
+      act.weight = 1;
+      act.play();
+    } else {
+      this.playClip(clipName, 0.08);
+    }
+    if (window.soundEngine && window.soundEngine.playZombieAttack) window.soundEngine.playZombieAttack(this.typeKey);
+  }
+
   // v3.48 longer crossfade, smooth shoulders
   playClip(name, fade = 0.28) {
     const next = this.actions[name];
@@ -1293,9 +1354,9 @@ class Zombie {
     // (leg shots do 25% BODY damage so the zombie survives long enough
     // to be crippled instead of just dying).
     const _relY0 = (hitY !== undefined && hitY !== null) ? hitY - this.scene.position.y : 1.2;
-    // v4.00 Zakariya: pet/hip/groin band (0.55-1.25) me goli lage to
-    // groin animation hi ho — pair wala stumble/crawl trigger na ho.
-    // Pair sirf groin band se neeche (<0.55) lage tabhi.
+    // v4.02 Zakariya: pet/hip/groin band (0.78-1.12) me goli lage to
+    // pet/groin animation hi ho — pair wala stumble/crawl trigger na
+    // ho. Jaangh/pair sirf 0.78 se neeche lage tabhi rengna/ladkhadana.
     if (isLegHit && !this.crawling && _relY0 < this.groinY) {
       const legDmg = (legAmount !== undefined && legAmount !== null) ? legAmount : amount;
       this.legHp = Math.max(0, this.legHp - legDmg);
@@ -1350,19 +1411,22 @@ class Zombie {
       return;
     }
     if (relY >= this.upperY) {
-      // UPPER BODY / SHOULDER: accumulate toward the 70% fall. At the
-      // threshold the zombie plays the shoulder fall and stands back up.
+      // KANDHA/CHEST (1.12-1.50m): shoulder animation pehli goli par.
       this.upperDmg += amount;
       if (this.upperDmg >= this.nextUpperFallAt && !this.crawling) {
-        this.nextUpperFallAt += 0.7 * this.maxHp;
-        if (this.startZoneFall('shoulder')) return;
+        if (this.startZoneFall('shoulder')) {
+          this.nextUpperFallAt = this.upperDmg + Math.max(0.7 * this.maxHp, 68);
+          return;
+        }
       }
     } else if (relY >= this.groinY) {
-      // STOMACH / GROIN: accumulate toward the 70% fall (doubled over).
+      // PET/HIP/GROIN (0.78-1.12m): pet wali animation pehli goli par.
       this.groinDmg += Math.max(amount, legAmount || 0);
       if (this.groinDmg >= this.nextGroinFallAt && !this.crawling) {
-        this.nextGroinFallAt += 0.7 * this.maxHp;
-        if (this.startZoneFall('groin')) return;
+        if (this.startZoneFall('groin')) {
+          this.nextGroinFallAt = this.groinDmg + Math.max(0.7 * this.maxHp, 68);
+          return;
+        }
       }
     }
     // v4.00 Zakariya: aam body hit par zombie rukta nahi, chalta
@@ -1643,7 +1707,7 @@ class Zombie {
         // v4.01 Zakariya: blast ke baad khade hokar shoulder animation
         // play karke letna galat tha. Hawa me death (dying_lying) pose
         // hi zameen par bhi leti rahegi, phir HP bacha hai to uthne
-        // wali kip-up animation se khada hoga.
+        // wali Zombie Stand Up animation se khada hoga (boss kip-up nahi).
         this.state = 'blast_land';
         this.stateT = 0.85; // leta hua pal, phir uthna
         this._blastGetUpDone = false;
@@ -1821,25 +1885,35 @@ class Zombie {
       return true;
     }
 
-    // BLAST LAND (v4.01 Zakariya): blast se gira survivor zameen par
-    // death pose me leta rehta hai, phir uthne wali kip-up animation
-    // se khada hokar chase karta hai. Shoulder fall yahan nahi chalega.
+    // BLAST LAND (v4.01/v4.02 Zakariya): blast se gira survivor zameen
+    // par death pose me leta rehta hai, phir aam zombie ki apni
+    // Zombie Stand Up animation se khada hokar chase karta hai.
+    // Boss wali kip-up yahan NAHI chalegi, shoulder fall bhi nahi.
     if (this.state === 'blast_land') {
       this.stateT -= dt;
       if (this.stateT <= 0) {
         if (!this._blastGetUpDone) {
           this._blastGetUpDone = true;
-          const getUp = this.typeKey === 'walker' ? 'kip_up_revenant' : 'kip_up';
+          const getUp = this.typeKey === 'walker' ? 'zombie_stand_up_revenant' : 'zombie_stand_up';
           const act = this.actions[getUp];
           if (act) {
             const clip = act.getClip();
-            this.stateT = clip ? clip.duration : 1.6;
+            const dur = clip ? clip.duration : 3.1;
+            // Clip ke pehle ~1.1s leta hua pal hai jo blast_land me
+            // pehle hi dikh chuka — wahan se shuru karo, halki tez
+            // rate par, taaki uthna natural lage, lamba na khinche.
+            const startAt = Math.min(1.1, dur * 0.4);
             this.playOnce(getUp, 0.08);
+            act.timeScale = 1.25;
+            act.time = startAt;
+            this.stateT = Math.max(0.6, (dur - startAt) / 1.25);
           } else {
             this.state = 'chase';
             this.playClip(this.chaseClip(), 0.4);
           }
         } else {
+          const gu = this.actions[this.typeKey === 'walker' ? 'zombie_stand_up_revenant' : 'zombie_stand_up'];
+          if (gu) gu.timeScale = 1;
           this.state = 'chase';
           this.playClip(this.chaseClip(), 0.2);
         }
@@ -1928,6 +2002,22 @@ class Zombie {
 
     if (this.state === 'attack') {
       this.stateT -= dt;
+      // v4.02: khade zombie bhi attack ke dauran player ki taraf
+      // naram ghumte rahen, taaki lagatar attack player ke peeche
+      // jaane par khaali hawa me na chale. Pair phisalne jaisa tez
+      // snap nahi — sprinter thoda tez ghumta hai.
+      if (!this.crawling && player && player.position) {
+        const adx = player.position.x - this.scene.position.x;
+        const adz = player.position.z - this.scene.position.z;
+        if (Math.hypot(adx, adz) > 0.001) {
+          const targetYaw = Math.atan2(adx, adz);
+          let dy = targetYaw - this.scene.rotation.y;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          const maxTurn = (this.typeKey === 'parasite' ? 4.5 : 2.2) * dt;
+          this.scene.rotation.set(0, this.scene.rotation.y + Math.max(-maxTurn, Math.min(maxTurn, dy)), 0);
+        }
+      }
       // v4.01 Zakariya: crawler/buddha bite purani position par kaat-ta
       // dikhta tha jab player move ho jata tha. Bite ke dauran player ki
       // taraf ghumta + rengta rahega jab tak munh pair ko touch na kare
@@ -1975,9 +2065,20 @@ class Zombie {
         }
       }
       if (this.stateT <= 0) {
-        this.state = 'chase';
-        this.attackCooldown = 1.0; // a beat before the next swing
-        this.playClip(this.chaseClip(), 0.25);
+        // v4.02 Zakariya: player abhi bhi paas hai to beech me chalne
+        // wali animation bilkul nahi — agla attack turant. Range se
+        // halki si hysteresis (0.15m) taaki kinare par khada player
+        // attack/chase flicker na kare. Player door gaya to chase.
+        const endDist = player && player.position
+          ? Math.hypot(player.position.x - this.scene.position.x, player.position.z - this.scene.position.z)
+          : Infinity;
+        if (!this.entryTarget && endDist <= this.cfg.range + 0.15) {
+          this._startAttack();
+        } else {
+          this.state = 'chase';
+          this.attackCooldown = 0;
+          this.playClip(this.chaseClip(), 0.25);
+        }
       }
       return true;
     }
@@ -2098,34 +2199,7 @@ class Zombie {
     // attack); falls back to the crawl clip if the retarget is missing.
     const distNow = Math.hypot(player.position.x - this.scene.position.x, player.position.z - this.scene.position.z);
     if (!this.entryTarget && distNow <= this.cfg.range && this.attackCooldown <= 0) { // v3.97 fresh dist, movement ke baad
-      this.state = 'attack';
-      // v3.22b — ALTERNATING BOSS ATTACKS: the skeleton alternates
-      // sweep / slam each swing (first swing is the slam, then sweep,
-      // then slam...). Each attack uses its OWN windup/duration so the
-      // damage lands when that clip actually connects. Other zombies
-      // have no attackAlt, so they always use cfg.attack.
-      let atkClip = this.cfg.attack;
-      if (this.cfg.attackAlt) {
-        this._attackFlip = !this._attackFlip;
-        atkClip = this._attackFlip ? this.cfg.attackAlt : this.cfg.attack;
-      }
-      this._attackClip = atkClip;
-      // v4.00 Zakariya: crawler bite damage sirf asal bite par —
-      // zombie_biting me sir (head) sabse aage ~0.82-0.85s par aata hai
-      // (romero buddha + let-ke chalne wale dono crawler, ek hi clip).
-      const isAlt = atkClip === this.cfg.attackAlt;
-      this._attackWindup = isAlt ? (this.cfg.attackAltWindup !== undefined ? this.cfg.attackAltWindup : this.cfg.attackWindup) : this.cfg.attackWindup;
-      this._attackDur = isAlt ? (this.cfg.attackAltDur !== undefined ? this.cfg.attackAltDur : this.cfg.attackDur) : this.cfg.attackDur;
-      if (this.crawling) { this._attackWindup = 0.82; this._attackDur = 1.15; }
-      this.stateT = this._attackDur;
-      this.damageDealt = false;
-      if (this.crawling) {
-        const biteClip = this.typeKey === 'walker' ? 'zombie_biting_revenant' : 'zombie_biting';
-        this.playClip(this.actions[biteClip] ? biteClip : this.cfg.crawl, 0.08);
-      } else {
-        this.playClip(atkClip, 0.08);
-      }
-      if (window.soundEngine && window.soundEngine.playZombieAttack) window.soundEngine.playZombieAttack(this.typeKey);
+      this._startAttack();
     }
     return true;
   }
@@ -2490,7 +2564,7 @@ class ZombieManager {
               // v4.01 kip_up_revenant hips offset negative hai (leta -0.8
               // -> khada -0.15) — end ko 0.82 par rebase, warna clamp
               // shareer ~0.95m utha deta tha.
-              if (name === 'kip_up_revenant') {
+              if (name === 'kip_up_revenant' || name === 'zombie_stand_up_revenant') {
                 let mx = -1e9; for (let i = 1; i < v.length; i += 3) mx = Math.max(mx, v[i]);
                 if (mx < 0.6) { const off = 0.82 - mx; for (let i = 1; i < v.length; i += 3) v[i] += off; }
               }
@@ -2550,7 +2624,7 @@ class ZombieManager {
       sharedNames = new Set([...sharedNames].filter((n) => s.has(n)));
     }
     const revenantNames = namesByType['walker'] || new Set();
-    const revenantClips = new Set(['walk_revenant', 'attack_revenant', 'hit_revenant', 'death_revenant', 'crawl_revenant', 'running_revenant', 'zombie_punching_revenant', 'kip_up_revenant']);
+    const revenantClips = new Set(['walk_revenant', 'attack_revenant', 'hit_revenant', 'death_revenant', 'crawl_revenant', 'running_revenant', 'zombie_punching_revenant', 'zombie_stand_up_revenant']);
     let dropped = 0, kept = 0;
     for (const [name, clip] of Object.entries(this.clips)) {
       const allowed = revenantClips.has(name) ? revenantNames : sharedNames;
