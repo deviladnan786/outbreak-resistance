@@ -1927,6 +1927,37 @@ class CityEnvironment {
     }
   }
 
+  // v3.96 boss jump land: pairon ke chaaron taraf dhool ka gubbaar
+  // (breach wali dust hi reuse, koi naya download/texture nahi).
+  spawnDustBurst(x, z, power = 1) {
+    this._breachDust = this._breachDust || [];
+    if (!this._dustTex) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+      const ctx = cv.getContext('2d');
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(150,142,130,0.55)');
+      grad.addColorStop(0.55, 'rgba(128,120,110,0.28)');
+      grad.addColorStop(1, 'rgba(140,132,120,0)');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, 128, 128);
+      this._dustTex = new THREE.CanvasTexture(cv);
+    }
+    for (let k = 0; k < 16; k++) {
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this._dustTex, transparent: true, depthWrite: false, opacity: 0
+      }));
+      const a = (k / 16) * Math.PI * 2 + Math.random() * 0.4;
+      spr.position.set(x + Math.cos(a) * 0.5, 0.25 + Math.random() * 0.5, z + Math.sin(a) * 0.5);
+      this.scene.add(spr);
+      this._breachDust.push({
+        spr, t: -Math.random() * 0.12, dur: 1.1 + Math.random() * 0.7,
+        vx: Math.cos(a) * (1.6 + Math.random() * 1.6) * power,
+        vy: 0.5 + Math.random() * 0.8,
+        vz: Math.sin(a) * (1.6 + Math.random() * 1.6) * power,
+        size: (1.2 + Math.random() * 1.2) * power
+      });
+    }
+  }
+
   _updateBreach(delta) {
     if (this._breachDebris) {
       for (const d of this._breachDebris) {

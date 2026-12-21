@@ -430,7 +430,8 @@ const ZOMBIE_TYPES = {
     // ke saath max ~1.23x) — pair phislega/jerk nahi hoga. Player
     // sprint 5.8 hai, sprinter usse dheema hi rahega.
     speed: 3.7, hp: 80, dmg: 8, range: 1.4, radius: 0.45, xp: 10, legHp: 90,
-    chase: 'fast_run', // v3.95 Fast Run natural ~3.34, 3.7 par rate ~1.11 pair nahi phislega attack: 'lunge', hit: 'hit_feral', death: 'death_feral', crawl: 'crawl',
+    // v3.95 Fast Run natural ~3.34, 3.7 par rate ~1.11 pair nahi phislega
+    chase: 'fast_run', attack: 'lunge', hit: 'hit_feral', death: 'death_feral', crawl: 'crawl',
     attackWindup: 0.3, attackDur: 0.7
   },
   // --- boss (brute role, replaced) ---
@@ -446,7 +447,8 @@ const ZOMBIE_TYPES = {
   skeleton: {
     file: 'assets/zombies/fbx/skeleton.fbx',
     speed: 1.15, hp: 400, dmg: 25, range: 1.9, radius: 0.7, xp: 30, legHp: 250,
-    chase: 'mutant_walk', // v3.95 Mutant Walking natural ~1.18 x scale1.32, 1.15 par rate ~0.74 bhaari dheera attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
+    // v3.95 Mutant Walking natural ~1.18 x scale1.32, 1.15 par rate ~0.74 bhaari dheera
+    chase: 'mutant_walk', attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
     attackWindup: 1.0, attackDur: 2.43,
     attackAltWindup: 0.6, attackAltDur: 1.2,
     // v3.22 — BOSS HEIGHT: 2.5m tall (head and shoulders above Leon's
@@ -874,6 +876,7 @@ class Zombie {
     this._spotRoared = false;
     this._chaseNoRangeT = 0;
     this._enrageCooldown = 0;
+    this._bossJumpCooldown = 2.5; // v3.96 entry ke turant baad jump nahi
     this._tmpVel = new THREE.Vector3();
     this._tmpDir = new THREE.Vector3();
     // v3.22c — FEET-DIP FIX (v3.23: ALL zombies): the boss's walk clip
@@ -929,62 +932,135 @@ class Zombie {
     this.playOnce('roar', 0.1);
     return true;
   }
-  // Enrage: he has walked ~6s without reaching attack range (player is
-  // far / kiting him). Sequence: frustration roar -> run (2.2 m/s) ->
-  // jump at the player (Mutant Jumping clip) -> resume chase. Cooldown 15s so it
-  // never spams. The enrage timer resets whenever he reaches range.
-  _startEnrage() {
-    if (!this.actions['roar']) return false;
-    this._enrageCooldown = 15;
-    this._chaseNoRangeT = 0;
-    this.state = 'enrage_roar';
-    const rc = this.actions['roar'];
-    const dur = rc.getClip() ? rc.getClip().duration : 2.0;
-    this.stateT = dur / this.mixer.timeScale;
-    this.playOnce('roar', 0.1);
-    return true;
-  }
-  // Enrage run: the shared 'run' clip at 2.2 m/s toward the player, for
-  // up to 3s — ends early if he reaches attack range (then he just
-  // attacks; no jump needed when he is already on the player).
-  _startEnrageRun() {
-    if (!this.actions['run']) { this.state = 'chase'; this.playClip(this.chaseClip(), 0.25); return; }
-    this.state = 'enrage_run';
-    this._enrageRunT = 0;
-    this._enrageRunDur = 3.0;
-    this._enrageRunSpeed = 2.2;
-    this.playClip('run', 0.1);
-  }
-  // Enrage leap: REPLACED by the jump clip (v3.22b, user decision).
-  // The boss's jump is the Mixamo "Mutant Jumping" animation, NOT a
-  // procedural arc. _startEnrageJump (below) plays the 'jump' clip
-  // slot; until that clip is wired in, the jump step is skipped and
-  // the sequence goes run -> chase. There is NO procedural leap
-  // fallback — if the clip fails to bind, that is reported, not hidden.
-  _startEnrageJump(player) {
-    if (!this.actions['jump']) {
-      // Jump clip not wired yet — skip the jump step, resume the chase.
-      this.state = 'chase';
-      this.playClip(this.chaseClip(), 0.25);
-      return;
-    }
-    // Travel toward the player's position at jump start, capped at 8m.
-    // The clip itself provides the vertical arc (Hips Y, kept by the
-    // loader like the walk bob) — the code only moves him horizontally,
-    // the same way the chase branch moves him while the walk clip plays.
+  // v3.96 BOSS MOVIE JUMP (Zakariya approved): boss player ko SAAF
+  // dekhe (saamne + beech me koi rukawat nahi) aur chaal se paas
+  // aane me time lag raha ho, tabhi kood jayega — kahin se bhi apne
+  // aap nahi. Windup crouch (telegraph) ke baad launch ke pal player
+  // ki position target lock hoti hai; asal projectile physics se
+  // bahut uncha arc (doori ke hisaab se angle/unchai/waqt), khade-
+  // khade pairon par land, zameen hilegi + dhool. Player wahi khada
+  // raha to zor damage, hat gaya to boss khaali jagah land karega
+  // aur mutant chaal se peeche aayega; door gaya to cooldown ke
+  // baad phir kood jayega. Paas ho to sweep/slam attack hi chalega.
+  _bossSeesPlayer(player, environment) {
     const dx = player.position.x - this.scene.position.x;
     const dz = player.position.z - this.scene.position.z;
-    const d = Math.hypot(dx, dz) || 1;
-    const jumpDist = Math.min(d, 8);
-    this._jumpDirX = dx / d;
-    this._jumpDirZ = dz / d;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 6.5 || dist > 19) return 0;
+    const fx = Math.sin(this.scene.rotation.y), fz = Math.cos(this.scene.rotation.y);
+    if ((fx * dx + fz * dz) / dist <= 0.35) return 0; // player saamne nahi
+    // beech me unchi rukawat (gaadi/deewaar) ho to saaf nahi dikhta
+    const env = environment || (this.manager && this.manager.environment);
+    if (env && env.obstacles) {
+      const steps = Math.ceil(dist / 0.7);
+      for (let i = 2; i < steps - 1; i++) {
+        const t = i / steps;
+        const x = this.scene.position.x + dx * t;
+        const z = this.scene.position.z + dz * t;
+        for (const obs of env.obstacles) {
+          if (obs.disabled || obs.playerOnly || obs.isWalkablePlatform) continue;
+          if ((obs.height || 0) < 1.25) continue;
+          const rot = obs.rotY || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+          const ox = x - obs.x, oz = z - obs.z;
+          const lx = ox * cos - oz * sin, lz = ox * sin + oz * cos;
+          if (Math.abs(lx) <= obs.width / 2 && Math.abs(lz) <= obs.depth / 2) return 0;
+        }
+      }
+    }
+    return dist;
+  }
+  _startBossJumpWindup() {
+    if (!this.actions['jump']) return false;
+    this.state = 'boss_jump_windup';
+    this.stateT = 0.6;
+    this._chaseNoRangeT = 0;
+    // jump clip ke phases (measure kiye): crouch 0-1.15s, hawa
+    // 1.15-2.05s, land-crouch/stand 2.05-3.2s. Har phase ki rate
+    // asal waqt ke hisaab se, taaki pose physics ke saath chale.
     const jc = this.actions['jump'];
-    const jumpDur = jc.getClip() ? jc.getClip().duration : 1.0;
-    this._jumpDur = jumpDur / this.mixer.timeScale;
-    this._jumpSpeed = jumpDist / this._jumpDur;
-    this._jumpT = 0;
-    this.state = 'enrage_jump';
+    jc.timeScale = 1.15 / 0.6;
     this.playOnce('jump', 0.08);
+    if (window.soundEngine && window.soundEngine.playZombieAttack) {
+      window.soundEngine.playZombieAttack('skeleton');
+    }
+    return true;
+  }
+  _launchBossJump(player, environment) {
+    // target = launch ke pal ki player position (lock, homing nahi)
+    const tx = Math.max(-30.4, Math.min(30.4, player.position.x));
+    const tz = Math.max(-30.4, Math.min(30.4, player.position.z));
+    const sx = this.scene.position.x, sz = this.scene.position.z;
+    const dx = tx - sx, dz = tz - sz;
+    const dist = Math.max(1, Math.hypot(dx, dz));
+    const g = 18; // gravity (game-feel, blast wali se halki zyada)
+    // doori zyada -> arc uncha aur waqt lamba (projectile physics)
+    const apex = Math.min(6.8, 2.6 + dist * 0.24); // 6.5m->4.2m, 12m->5.5m, 19m->6.8m
+    const T = Math.sqrt(8 * apex / g);             // hawa ka kul waqt
+    const groundY = (environment && environment.getGroundHeightAt)
+      ? environment.getGroundHeightAt(tx, tz, this.cfg.radius) : 0;
+    const startY = this.scene.position.y || 0;
+    this._bj = {
+      sx, sz, tx, tz, startY, groundY, dist, apex, T, t: 0, g,
+      vx: dx / T, vz: dz / T,
+      vy: (groundY - startY) / T + 0.5 * g * T,
+      angle: Math.atan2(0.5 * g * T, dist / T) * 180 / Math.PI
+    };
+    this.state = 'boss_jump';
+    this.scene.rotation.set(0, Math.atan2(dx, dz), 0);
+    const jc = this.actions['jump'];
+    if (jc) jc.timeScale = 0.9 / T; // clip ka hawa-hissa flight jitna
+  }
+  _landBossJump(player, environment) {
+    const bj = this._bj;
+    this.scene.position.set(bj.tx, bj.groundY, bj.tz);
+    this.state = 'boss_jump_land';
+    this.stateT = 0.9; // recovery: khada land, player ko marne ka mauka
+    this._bossJumpCooldown = 7; // spam nahi
+    this._chaseNoRangeT = 0;
+    const jc = this.actions['jump'];
+    if (jc) jc.timeScale = 1.15 / 0.9;
+    if (environment && environment.spawnDustBurst) environment.spawnDustBurst(bj.tx, bj.tz, 1.6);
+    const pd = Math.hypot(player.position.x - bj.tx, player.position.z - bj.tz);
+    const g = window.game;
+    if (g && g.addTrauma) g.addTrauma(pd <= 4 ? 0.95 : pd <= 9 ? 0.6 : pd <= 16 ? 0.35 : 0.15);
+    if (window.soundEngine && window.soundEngine.playExplosion) {
+      window.soundEngine.playExplosion(pd <= 6 ? 0.75 : pd <= 12 ? 0.5 : 0.3);
+    }
+    // player wahi khada raha to boss uske upar kooda: zor damage.
+    // hat gaya (pd bada) to khaali jagah land, koi damage nahi.
+    if (pd <= 2.3 && !player.isDying) this.manager.damagePlayer(35);
+    else if (pd <= 3.6 && !player.isDying) this.manager.damagePlayer(14);
+  }
+  _updateBossJump(dt, player, environment) {
+    this.scene.rotation.x = 0;
+    this.scene.rotation.z = 0;
+    if (this.state === 'boss_jump_windup') {
+      // crouch telegraph: boss player ki taraf munh rakhta hai
+      const dx = player.position.x - this.scene.position.x;
+      const dz = player.position.z - this.scene.position.z;
+      if (Math.hypot(dx, dz) > 0.01) this.scene.rotation.y = Math.atan2(dx, dz);
+      this.stateT -= dt;
+      if (this.stateT <= 0) this._launchBossJump(player, environment);
+      return true;
+    }
+    if (this.state === 'boss_jump') {
+      const bj = this._bj;
+      bj.t += dt;
+      const t = Math.min(bj.t, bj.T);
+      // asal projectile: x/z seedhi speed, y gravity wala arc
+      this.scene.position.x = bj.sx + bj.vx * t;
+      this.scene.position.z = bj.sz + bj.vz * t;
+      this.scene.position.y = bj.startY + bj.vy * t - 0.5 * bj.g * t * t;
+      if (bj.t >= bj.T) this._landBossJump(player, environment);
+      return true;
+    }
+    // boss_jump_land: khade-khade recovery, phir mutant chaal chase
+    this.stateT -= dt;
+    if (this.stateT <= 0) {
+      this.state = 'chase';
+      this.playClip(this.chaseClip(), 0.2);
+    }
+    return true;
   }
 
   // v3.48 longer crossfade, smooth shoulders
@@ -1097,6 +1173,10 @@ class Zombie {
     if (!this.alive || this.state === 'dying') return;
     // v3.88: hawa me udte (blast) zombie ko goli/melee lage to jaan
     // ghatti hai par state nahi badalta — girne par hi marta/uthta hai.
+    if (this.state === 'boss_jump_windup' || this.state === 'boss_jump' || this.state === 'boss_jump_land') {
+      this.hp -= amount; this._drawHpBar();
+      if (this.hp > 0) return; // hawa me committed hai, hit reaction nahi
+    }
     if (this.state === 'blast') {
       this.hp -= amount; this._drawHpBar();
       if (this.hp <= 0 && this.typeKey !== 'skeleton') this._blastLethal = true;
@@ -1349,7 +1429,8 @@ class Zombie {
       // Pehle se gire/kip-up/enrage-jump me ho to blast use khada nahi
       // karega — sirf damage + aag, uski apni animation poori hogi.
       if (this.state === 'zonefall' || this.state === 'kipup' ||
-          this.state === 'stumble' || this.state === 'enrage_jump') {
+          this.state === 'stumble' || this.state === 'boss_jump_windup' ||
+          this.state === 'boss_jump' || this.state === 'boss_jump_land') {
         this._startBurnFx(burn);
         return true;
       }
@@ -1536,10 +1617,16 @@ class Zombie {
     }
     // Enrage cooldown ticks down (boss only — other zombies never set it).
     if (this._enrageCooldown > 0) this._enrageCooldown -= dt;
+    if (this._bossJumpCooldown > 0) this._bossJumpCooldown -= dt;
     this._updateBurnFx(dt); // v3.88 jalta zombie (udte/gire/marte hue)
     // v3.88 blast me udta zombie: ground clamp/root-tilt se pehle
     // physics chalegi warna clamp use zameen par kheench lega.
     if (this.state === 'blast') return this._updateBlast(dt, environment);
+    // v3.96 boss jump physics bhi clamp se pehle (warna clamp use
+    // hawa se zameen par kheench lega)
+    if (this.state === 'boss_jump_windup' || this.state === 'boss_jump' || this.state === 'boss_jump_land') {
+      return this._updateBossJump(dt, player, environment);
+    }
 
     // ROOT-TILT FIX: the walk clip rotates the character root for the
     // prisoner/zombiegirl rigs (measured ~0.75 rad / 43 deg pitch). The
@@ -1688,58 +1775,9 @@ class Zombie {
     // interrupts it (takeDamage forces the 'hit' state, so this branch
     // can never get stuck). After the spot roar he chases; after the
     // enrage roar he runs.
-    if (this.state === 'roar' || this.state === 'enrage_roar') {
+    if (this.state === 'roar') {
       this.stateT -= dt;
-      if (this.stateT <= 0) {
-        if (this.state === 'enrage_roar') this._startEnrageRun();
-        else { this.state = 'chase'; this.playClip(this.chaseClip(), 0.25); }
-      }
-      return true;
-    }
-
-    // ENRAGE RUN (v3.22b): the boss runs at 2.2 m/s toward the player
-    // (shared 'run' clip). Ends early if he reaches attack range (then
-    // he just attacks — no jump needed when he is already on the
-    // player); otherwise, after up to 3s, he jumps to close the gap.
-    if (this.state === 'enrage_run') {
-      const px = player.position.x, pz = player.position.z;
-      const dx = px - this.scene.position.x;
-      const dz = pz - this.scene.position.z;
-      const dist = Math.sqrt(dx * dx + dz * dz);
-      this._enrageRunT += dt;
-      if (dist > 0.001) {
-        this.scene.rotation.set(0, Math.atan2(dx, dz), 0);
-        this._tmpDir.set(dx / dist, 0, dz / dist);
-        this.scene.position.addScaledVector(this._tmpDir, this._enrageRunSpeed * dt);
-        if (environment && environment.resolveCollisions) {
-          environment.resolveCollisions(this.scene.position, this._tmpDir, this.cfg.radius, 0, null, true);
-        }
-      }
-      if (dist <= this.cfg.range) {
-        this.state = 'chase';
-        this.playClip(this.chaseClip(), 0.25);
-      } else if (this._enrageRunT >= this._enrageRunDur) {
-        this._startEnrageJump(player);
-      }
-      return true;
-    }
-
-    // ENRAGE JUMP (v3.22b): the boss jumps toward the player playing
-    // the Mixamo "Mutant Jumping" clip. The clip provides the vertical
-    // arc (Hips Y); the code moves him horizontally toward the player
-    // at jump speed. Lands and resumes the chase; the enrage timer
-    // resets so he walks normally again (the 15s cooldown blocks an
-    // immediate re-enrage).
-    if (this.state === 'enrage_jump') {
-      this._jumpT += dt;
-      this.scene.position.x += this._jumpDirX * this._jumpSpeed * dt;
-      this.scene.position.z += this._jumpDirZ * this._jumpSpeed * dt;
-      this.scene.rotation.set(0, Math.atan2(this._jumpDirX, this._jumpDirZ), 0);
-      if (this._jumpT >= this._jumpDur) {
-        this.state = 'chase';
-        this._chaseNoRangeT = 0;
-        this.playClip(this.chaseClip(), 0.25);
-      }
+      if (this.stateT <= 0) { this.state = 'chase'; this.playClip(this.chaseClip(), 0.25); }
       return true;
     }
 
@@ -1842,9 +1880,13 @@ class Zombie {
       }
       if (dist > this.cfg.range) this._chaseNoRangeT += dt;
       else this._chaseNoRangeT = 0;
-      if (this._chaseNoRangeT >= 6 && this._enrageCooldown <= 0) {
-        this._startEnrage();
-        return true;
+      // v3.96 movie jump: chaal se time lag raha ho (3.2s, door ho
+      // to 2.2s), cooldown khatm ho, aur boss player ko SAAF dekhe
+      // (saamne + rukawat nahi) tabhi kood jayega.
+      const waitNeeded = dist > 12 ? 2.2 : 3.2;
+      if (this._chaseNoRangeT >= waitNeeded && this._bossJumpCooldown <= 0 &&
+          this._bossSeesPlayer(player, environment) > 0) {
+        if (this._startBossJumpWindup()) return true;
       }
     }
     if (dist > 0.001) {
