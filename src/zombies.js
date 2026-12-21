@@ -402,7 +402,8 @@ const ZOMBIE_TYPES = {
   walker: {
     file: 'assets/zombies/fbx/revenant.fbx',
     speed: 0.52, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
-    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 1.85, // v3.97 running natural 1.49, rate ~1.24 attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
+    // v3.97 running natural 1.49, speedWave2 rate ~1.24
+    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 1.85, attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
     attackWindup: 0.45, attackDur: 0.9, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
@@ -412,14 +413,15 @@ const ZOMBIE_TYPES = {
     // v3.51: Mixamo "Male Drunk Walk" (Zakariya circled pick) — natural
     // ~1.15 m/s, so 1.35 m/s at ~1.17x: sach me tez, kandhe jhatke nahi,
     // slow-motion bhi nahi (v3.49 run clip rejected for that).
-    chase: 'walk_drunk', // v3.97 Zakariya: prisoner par nayi Running nahi, purani drunk chaal hi har wave attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    // v3.97 Zakariya: prisoner par nayi Running nahi, purani drunk chaal hi har wave
+    chase: 'walk_drunk', attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.45, attackDur: 0.9, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   zombiegirl: {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
     speed: 0.72, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     crawlSpeed: 0.24,
-    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 1.8, // v3.97 rate ~1.21 attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl', // v3.49 walk_zombie 1.36x
+    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 1.8, attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.4, attackDur: 0.85, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   // --- fast (sprinter role) ---
@@ -429,7 +431,8 @@ const ZOMBIE_TYPES = {
     // 3.10 m/s, clip rate speed/natural se bandha hai (~1.19x, variety
     // ke saath max ~1.23x) — pair phislega/jerk nahi hoga. Player
     // sprint 5.8 hai, sprinter usse dheema hi rahega.
-    speed: 4.3, hp: 80, dmg: 8, range: 1.9, // v3.97 Fast Run natural 3.34 rate ~1.29; range bada taaki paas aakar attack pakka ho radius: 0.45, xp: 10, legHp: 90,
+    // v3.97 Fast Run natural 3.34 rate ~1.29; range bada taaki paas aakar attack pakka ho
+    speed: 4.3, hp: 80, dmg: 8, range: 1.9, radius: 0.45, xp: 10, legHp: 90,
     // v3.95 Fast Run natural ~3.34, 3.7 par rate ~1.11 pair nahi phislega
     chase: 'fast_run', attack: 'lunge', hit: 'hit_feral', death: 'death_feral', crawl: 'crawl',
     attackWindup: 0.3, attackDur: 0.7
@@ -464,7 +467,7 @@ const ZOMBIE_TYPES = {
   // mixamorig:* in Blender so the shared clips bind (else he vanishes).
   romero: {
     file: 'assets/zombies/fbx/romero.fbx',
-    speed: 1.95, hp: 120, // v3.97 romero running rate ~1.31 dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130,
+    speed: 1.95, hp: 120, dmg: 12, range: 1.5, radius: 0.45, xp: 15, legHp: 130, // v3.97 romero running rate ~1.31
     crawlSpeed: 1.15, // v3.95 Running Crawl natural ~1.44, buddha tez rengta // v3.48 buddha (romero) crawls TEZ — fastest crawler, clip rate capped ~1.5x (1.9x shoulders jhatke)
     // v3.51: Mixamo "Male Injured Walk" (Zakariya circled pick) — limp
     // chaal buddha par fit, natural ~0.52, 0.65 m/s at ~1.25x smooth.
@@ -1144,6 +1147,22 @@ class Zombie {
   // v3.95 SPRINTER DIVE (Jump Over): daudte hue beech me dive, rukawat
   // ke upar pakka, goli bagal se/lagne par side dive. Teleport nahi —
   // position dive ke saath badalti hai, phir wahi se player ki taraf.
+  // v3.98: point par obstacle hai kya (height band ke andar)
+  _obstacleAt(x, z, minH, maxH) {
+    const env = this.manager && this.manager.environment;
+    if (!env || !env.obstacles) return null;
+    for (const obs of env.obstacles) {
+      if (obs.disabled || obs.playerOnly || obs.isWalkablePlatform) continue;
+      const h = obs.height || 0;
+      if (h < minH || h > maxH) continue;
+      const rot = obs.rotY || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+      const ox = x - obs.x, oz = z - obs.z;
+      const lx = ox * cos - oz * sin, lz = ox * sin + oz * cos;
+      if (Math.abs(lx) <= obs.width / 2 + this.cfg.radius * 0.7 &&
+          Math.abs(lz) <= obs.depth / 2 + this.cfg.radius * 0.7) return obs;
+    }
+    return null;
+  }
   startDive(dirX, dirZ, speed) {
     if (this.typeKey !== 'parasite' || this.crawling || !this.actions['jump_over']) return false;
     if (this.state !== 'chase' && this.state !== 'hit') return false;
@@ -1152,6 +1171,16 @@ class Zombie {
     this._diveSpeed = speed || 4.6;
     const clip = this.actions['jump_over'].getClip();
     this.stateT = (clip ? clip.duration : 1.3) / 1.25;
+    this._diveDur = this.stateT;
+    // v3.98 arc clearance: raaste ki sabse unchi jumpable rukawat se
+    // upar arc, jump karte hue object ke andar se na dikhe.
+    let maxH = 0;
+    for (let d = 0.6; d <= 4.6; d += 0.4) {
+      const obs = this._obstacleAt(this.scene.position.x + this._diveDirX * d,
+                                   this.scene.position.z + this._diveDirZ * d, 0.4, 1.7);
+      if (obs) maxH = Math.max(maxH, obs.height || 0);
+    }
+    this._diveLift = Math.max(0.45, maxH * 0.75); // clip arc ke saath kul clearance obstacle se upar, zyada uncha nahi
     this.state = 'dive';
     this._diveCooldown = 5 + Math.random() * 4;
     this.scene.rotation.set(0, Math.atan2(this._diveDirX, this._diveDirZ), 0);
@@ -1788,10 +1817,26 @@ class Zombie {
 
     if (this.state === 'dive') {
       this.stateT -= dt;
-      this.scene.position.x += this._diveDirX * this._diveSpeed * dt;
-      this.scene.position.z += this._diveDirZ * this._diveSpeed * dt;
+      // v3.98 Zakariya: sprinter deewaar/object ke paar nikal jata tha —
+      // dive me collision hi nahi tha. Ab substep movement: unchi
+      // deewaar (jump se paar nahi ho sakti, >1.7m) dive rok degi,
+      // chhoti rukawat (drum/crate/barrier) ke upar se jump jayega.
+      const steps = Math.max(1, Math.ceil((this._diveSpeed * dt) / 0.1));
+      const sdt = dt / steps;
+      for (let i = 0; i < steps; i++) {
+        const nx = this.scene.position.x + this._diveDirX * this._diveSpeed * sdt;
+        const nz = this.scene.position.z + this._diveDirZ * this._diveSpeed * sdt;
+        if (this._obstacleAt(nx, nz, 1.71, 99)) { this.stateT = 0; break; } // deewaar par ruk, paar nahi
+        this.scene.position.x = nx;
+        this.scene.position.z = nz;
+      }
       this.scene.position.x = Math.max(-30.6, Math.min(30.6, this.scene.position.x));
       this.scene.position.z = Math.max(-30.6, Math.min(30.6, this.scene.position.z));
+      // v3.98 arc: beech me obstacle height se upar, land par zameen par
+      const diveProg = Math.max(0, Math.min(1, 1 - this.stateT / (this._diveDur || 1)));
+      const plateY = (environment && environment.getGroundHeightAt)
+        ? environment.getGroundHeightAt(this.scene.position.x, this.scene.position.z, this.cfg.radius) : 0;
+      this.scene.position.y = plateY + Math.sin(Math.PI * diveProg) * (this._diveLift || 0.6);
       // rukawat ke upar se: dive me horizontal collision nahi, clip ka
       // hips-Y arc unchai deta hai. Land hone par chase wahi se —
       // v3.97 land par depenetration, obstacle ke andar ghusa na rahe.
@@ -1855,23 +1900,18 @@ class Zombie {
     // v3.95 sprinter dive: saamne rukawat ho to pakka upar se, warna
     // beech raaste me kabhi-kabhi random dive (player ke paas nahi).
     if (this.typeKey === 'parasite' && !this.crawling && !this.entryTarget &&
-        this._diveCooldown <= 0 && dist > 3.5 && dist < 20) {
+        dist > 2.6 && dist < 20) {
       const fdx = dx / dist, fdz = dz / dist;
+      // v3.98 smart/reliable: rukawat pehle detect (1.1/1.7/2.3m aage
+      // sample), jump se paar ho sakti hai to TURANT jump — cooldown
+      // obstacle-jump ko nahi rokega, ruke/late dive nahi hoga.
       let obstacleAhead = false;
-      const env = this.manager.environment;
-      if (env && env.obstacles) {
-        const ax = this.scene.position.x + fdx * 1.7, az = this.scene.position.z + fdz * 1.7;
-        for (const obs of env.obstacles) {
-          if (obs.disabled || obs.playerOnly || obs.isWalkablePlatform) continue;
-          if ((obs.height || 0) > 1.7 || (obs.height || 0) < 0.4) continue;
-          const rot = obs.rotY || 0, cos = Math.cos(rot), sin = Math.sin(rot);
-          const ox = ax - obs.x, oz = az - obs.z;
-          const lx = ox * cos - oz * sin, lz = ox * sin + oz * cos;
-          if (Math.abs(lx) <= obs.width / 2 + 0.2 && Math.abs(lz) <= obs.depth / 2 + 0.2) { obstacleAhead = true; break; }
-        }
+      for (const look of [1.1, 1.7, 2.3]) {
+        if (this._obstacleAt(this.scene.position.x + fdx * look,
+                             this.scene.position.z + fdz * look, 0.4, 1.7)) { obstacleAhead = true; break; }
       }
       if (obstacleAhead) { if (this.startDive(fdx, fdz, 5.0)) return true; }
-      else if (dist > 6 && Math.random() < dt * 0.10) {
+      else if (this._diveCooldown <= 0 && dist > 6 && Math.random() < dt * 0.10) {
         const side = Math.random() < 0.5 ? 1 : -1;
         if (this.startDive(fdx * 0.8 + (-fdz) * side * 0.6, fdz * 0.8 + fdx * side * 0.6, 4.8)) return true;
       }
@@ -1916,10 +1956,14 @@ class Zombie {
       // sprinter player ko paar karke ghumta rehta tha, attack hota hi nahi tha.
       const inAtkRange = !this.entryTarget && dist <= this.cfg.range;
       this._tmpVel.copy(this._tmpDir).multiplyScalar(inAtkRange ? 0 : this.speedNow());
-      this.scene.position.addScaledVector(this._tmpVel, dt);
-      // Slide along walls/barriers (mutates position + velocity)
-      if (environment && environment.resolveCollisions) {
-        environment.resolveCollisions(this.scene.position, this._tmpVel, this.cfg.radius, 0, null, true);
+      // v3.98 substep: kam FPS par bada step obstacle ke paar tunnel
+      // kar sakta tha — har substep ke baad collision resolve.
+      const moveSteps = Math.max(1, Math.ceil((this._tmpVel.length() * dt) / 0.12));
+      for (let i = 0; i < moveSteps; i++) {
+        this.scene.position.addScaledVector(this._tmpVel, dt / moveSteps);
+        if (environment && environment.resolveCollisions) {
+          environment.resolveCollisions(this.scene.position, this._tmpVel, this.cfg.radius, 0, null, true);
+        }
       }
       // Separation: push apart from nearby zombies so they don't stack
       for (const other of zombies) {
