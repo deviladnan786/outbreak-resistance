@@ -609,6 +609,50 @@ class SoundEngine {
     noise.start(t0);
   }
 
+  // v3.88 laal drum blast — apni banayi synthesized awaaz (licence-clean,
+  // koi file/download nahi): pehle tez crack, phir gehra boom + garajti
+  // hui noise jo dheere bujhti hai. intensity doori se (paas = zor).
+  playExplosion(intensity = 1) {
+    if (!this.ctx || !this.enabled) return;
+    const t0 = this.ctx.currentTime;
+    const vol = Math.max(0.12, Math.min(1, intensity));
+    // gehra boom
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(118, t0);
+    osc.frequency.exponentialRampToValueAtTime(27, t0 + 0.85);
+    og.gain.setValueAtTime(1.15 * vol, t0);
+    og.gain.exponentialRampToValueAtTime(0.001, t0 + 1.05);
+    osc.connect(og); og.connect(this.masterGain);
+    osc.start(t0); osc.stop(t0 + 1.1);
+    // crack + aag ki garaj (noise, lowpass sweep)
+    const dur = 1.5;
+    const buffer = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < data.length; i++) {
+      const t = i / this.ctx.sampleRate;
+      const white = Math.random() * 2 - 1;
+      lp += 0.22 * (white - lp); // naram garaj
+      let v = white * Math.exp(-t * 26) * 0.9;          // pehla crack
+      v += lp * Math.exp(-t * 3.4) * 1.5;               // boom ki garaj
+      if (t > 0.25 && Math.random() < 0.01) v += (Math.random() * 2 - 1) * 0.35 * Math.exp(-(t - 0.25) * 2.4); // malba
+      data[i] = Math.max(-1, Math.min(1, v));
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(5200, t0);
+    filt.frequency.exponentialRampToValueAtTime(240, t0 + dur);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(1.05 * vol, t0);
+    ng.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    noise.connect(filt); filt.connect(ng); ng.connect(this.masterGain);
+    noise.start(t0);
+  }
+
   // Attack voice for THIS zombie; independent source, others keep going.
   playZombieAttack(typeKey) {
     this.playSample(this._nextVoice(typeKey, 'attack'), 0.85);

@@ -7,6 +7,8 @@ class CityEnvironment {
     this.scene = scene;
     this._maxAniso = Math.max(4, Math.min(16, maxAnisotropy || 8)); // v3.78
     this.obstacles = []; // Array of collision boxes: { x, z, width, depth, height, mesh }
+    this.explosiveDrums = []; // v3.88 laal blast drum (goli lagte phat-te hain)
+    this._blastEffects = []; // v3.88 chal rahe blast effect (aag/dhuaan/chingari)
     this._groundPlates = []; // v3.79 uthi plates/malba: pair upar follow karein, andar na ghusein
     this.lights = [];
     this.initLighting();
@@ -885,6 +887,7 @@ class CityEnvironment {
       blotch(g, 128, 128, 26, ['rgba(255,110,26,A)'], 3, 10, 0.85);
     });
 
+    this._blastTex = { flame: flameTex, glow: glowTex, smoke: smokeTex }; // v3.88 blast effect wahi procedural texture, koi download nahi
     this._insideFlames = [];
     this._insideSmoke = [];
     this._insideGlows = [];
@@ -1347,6 +1350,87 @@ class CityEnvironment {
     makeDrum(7.95, -19.3, 2, { cold: true, tipped: true, scale: 0.98 });
     makeDrum(21.2, 5.1, 0, { cold: true, scale: 0.9 });
 
+    // ================= v3.88 EXPLOSIVE (laal) DRUMS =================
+    // Zakariya approved: kuch laal drum goli lagte zor se blast hon.
+    // Band dhakkan + safed hazard patti taaki jalte drum se alag dikhen
+    // aur player pehchan sake. Gate ke raaston ke paas rakhe hain taaki
+    // zombie ki bheed par chaal ke taur par istemal hon. Sab procedural,
+    // loading/size par zero asar. Blast ke baad jala-kuchla drum bachta
+    // hai; har wave ki shuruaat par resetExplosiveDrums() wapas laata hai.
+    const hazardTex = makeTex(256, 64, (g, w, h) => {
+      g.fillStyle = '#e8e0cc'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#17120e';
+      for (let x = -h; x < w + h; x += 42) {
+        g.beginPath(); g.moveTo(x, h); g.lineTo(x + 20, h); g.lineTo(x + 20 + h, 0); g.lineTo(x + h, 0); g.closePath(); g.fill();
+      }
+      blotch(g, w, h, 45, ['rgba(70,44,26,A)', 'rgba(20,16,14,A)'], 4, 18, 0.7);
+    });
+    hazardTex.wrapS = THREE.RepeatWrapping; hazardTex.repeat.set(2, 1);
+    const redDrumMat = new THREE.MeshStandardMaterial({
+      map: drumTex('#a82418', '#5d130e'), color: 0xe8d8ce, emissive: 0x2a0503, roughness: 0.72, metalness: 0.35
+    });
+    const hazardMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.8, metalness: 0.2 });
+    const charredMat = new THREE.MeshStandardMaterial({ color: 0x17110e, roughness: 1, metalness: 0.15 });
+    const makeExplosiveDrum = (x, z, id) => {
+      const grp = new THREE.Group();
+      grp.position.set(x, 0, z);
+      grp.rotation.y = rnd() * Math.PI * 2;
+      const H = 1.12, R = 0.46;
+      const side = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.98, H, 24, 1, true), redDrumMat);
+      side.position.y = H / 2; side.castShadow = true; side.receiveShadow = true; grp.add(side);
+      const lid = new THREE.Mesh(new THREE.CircleGeometry(R * 0.98, 24), redDrumMat);
+      lid.rotation.x = -Math.PI / 2; lid.position.y = H; lid.castShadow = true; grp.add(lid);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.055, 14), rimMat);
+      cap.position.set(R * 0.48, H + 0.025, R * 0.2); grp.add(cap);
+      for (const fy of [0.30, 0.72]) {
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(R * 1.018, 0.03, 8, 30), rimMat);
+        rib.rotation.x = Math.PI / 2; rib.position.y = H * fy; rib.castShadow = true; grp.add(rib);
+      }
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.012, R * 1.012, 0.24, 24, 1, true), hazardMat);
+      band.position.y = H * 0.52; grp.add(band);
+      const topRim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.042, 9, 30), rimMat);
+      topRim.rotation.x = Math.PI / 2; topRim.position.y = H; grp.add(topRim);
+      const botRim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.99, 0.036, 8, 30), rimMat);
+      botRim.rotation.x = Math.PI / 2; botRim.position.y = 0.04; grp.add(botRim);
+      this.scene.add(grp);
+      // blast ke baad ka jala-kuchla bacha hua drum (reset tak dikhega)
+      const remains = new THREE.Group();
+      remains.position.set(x, 0, z); remains.rotation.y = grp.rotation.y;
+      const crushed = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.08, R * 1.18, H * 0.42, 18, 1, true), charredMat);
+      crushed.position.y = H * 0.2; crushed.rotation.z = 0.22; crushed.scale.z = 0.72;
+      crushed.castShadow = true; crushed.receiveShadow = true; remains.add(crushed);
+      const bentLid = new THREE.Mesh(new THREE.CircleGeometry(R * 0.95, 20), charredMat);
+      bentLid.rotation.set(-Math.PI / 2 + 0.55, 0, 0.4);
+      bentLid.position.set(0.85, 0.16, 0.45); remains.add(bentLid);
+      for (let i = 0; i < 6; i++) {
+        const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(rr(0.05, 0.13)), charredMat);
+        const a = rnd() * Math.PI * 2, rad = rr(0.45, 1.25);
+        chunk.position.set(Math.cos(a) * rad, 0.05, Math.sin(a) * rad);
+        chunk.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+        remains.add(chunk);
+      }
+      remains.traverse((o) => { if (o.isMesh) o.userData.noShoot = true; });
+      remains.visible = false;
+      this.scene.add(remains);
+      const scorch = new THREE.Mesh(new THREE.CircleGeometry(2.35, 26),
+        new THREE.MeshBasicMaterial({ color: 0x050505, transparent: true, opacity: 0.58, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      scorch.rotation.x = -Math.PI / 2; scorch.position.set(x, 0.038, z);
+      scorch.renderOrder = 1; scorch.userData.noShoot = true; scorch.visible = false;
+      this.scene.add(scorch);
+      const obstacle = { x, z, width: 0.98, depth: 0.98, height: H, rotY: 0, isVaultable: true, disabled: false };
+      this.obstacles.push(obstacle);
+      const drum = { id, x, z, group: grp, remains, scorch, obstacle, active: true, meshes: [] };
+      grp.traverse((o) => { if (o.isMesh) { o.userData.explosiveDrum = drum; drum.meshes.push(o); } });
+      this.explosiveDrums.push(drum);
+      return drum;
+    };
+    // chaar gate-raaston ke paas + ek beech ke raaste me
+    makeExplosiveDrum(-10.5, -24, 0);
+    makeExplosiveDrum(10.5, 24, 1);
+    makeExplosiveDrum(-24, 10.5, 2);
+    makeExplosiveDrum(24, -10.5, 3);
+    makeExplosiveDrum(3.5, -18.5, 4); // barrier ki seedh se hata ke, dikhe aur goli lage
+
     // ---- embers (chingariyaan) ek hi Points me ----
     if (emberOrigins.length) {
       const N = 170;
@@ -1420,6 +1504,208 @@ class CityEnvironment {
     addBox(darkMat, 4.2, 1.7, 0.7, -22.5, 0.85, -27.5, 0.5);
     addBox(darkMat, 5.5, 2.2, 0.7, 25, 1.1, 25, -0.4);
     addBox(darkMat, 3.6, 3.1, 0.7, 26, 1.55, -24, 0.9);
+  }
+
+
+  // v3.88: laal drum phata — drum gayab, jala bacha hua hissa + kaala
+  // nishan, aur badi aag/dhuaan/chingari ka effect. Damage/knockback
+  // game.js + zombies.js sambhalte hain; ye sirf visual + haalat hai.
+  // Ek drum ek wave me ek hi baar phatega (active flag).
+  detonateExplosiveDrum(drum) {
+    if (!drum || !drum.active) return false;
+    drum.active = false;
+    drum.group.visible = false;
+    drum.remains.visible = true;
+    drum.scorch.visible = true;
+    if (drum.obstacle) drum.obstacle.disabled = true;
+    // phata drum goli nahi rokega (invisible mesh raycast me na aaye)
+    if (this.shootables) {
+      const gone = new Set(drum.meshes);
+      this.shootables = this.shootables.filter((m) => !gone.has(m));
+    }
+    this._spawnExplosionEffect(drum.x, drum.z);
+    return true;
+  }
+
+  // v3.88: har wave ki shuruaat par saare laal drum wapas (Zakariya:
+  // har wave drum wapas aayenge). Chal rahe purane effect saaf.
+  resetExplosiveDrums() {
+    if (this._blastEffects) {
+      for (const fx of this._blastEffects) this._disposeBlastEffect(fx);
+      this._blastEffects.length = 0;
+    }
+    for (const drum of this.explosiveDrums || []) {
+      drum.active = true;
+      drum.group.visible = true;
+      drum.remains.visible = false;
+      drum.scorch.visible = false;
+      if (drum.obstacle) drum.obstacle.disabled = false;
+      if (this.shootables) {
+        for (const m of drum.meshes) if (!this.shootables.includes(m)) this.shootables.push(m);
+      }
+    }
+  }
+
+  _spawnExplosionEffect(x, z) {
+    const tex = this._blastTex || {};
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    // aag ka gola (fireball)
+    const fireball = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex.glow, color: 0xff7a26, transparent: true, opacity: 0.98,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    fireball.position.y = 1.15; fireball.scale.set(1.4, 1.25, 1); fireball.renderOrder = 9;
+    grp.add(fireball);
+    // crossed badi laptein, base zameen par pinned
+    const flames = new THREE.Group();
+    if (tex.flame) {
+      const fmat = new THREE.MeshBasicMaterial({
+        map: tex.flame, color: 0xff9a4d, transparent: true, opacity: 0.95, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+      });
+      const fgeo = new THREE.PlaneGeometry(3.4, 4.6);
+      fgeo.translate(0, 2.3, 0);
+      for (let i = 0; i < 4; i++) {
+        const m = new THREE.Mesh(fgeo, fmat);
+        m.rotation.y = i * Math.PI / 4 + Math.random() * 0.3;
+        m.renderOrder = 9; m.userData.noShoot = true;
+        flames.add(m);
+      }
+      flames.userData.mat = fmat; flames.userData.geo = fgeo;
+    }
+    grp.add(flames);
+    // dhuaan ke gubbaare
+    const smokes = [];
+    if (tex.smoke) {
+      for (let i = 0; i < 9; i++) {
+        const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: tex.smoke, transparent: true, opacity: 0, depthWrite: false
+        }));
+        const a = Math.random() * Math.PI * 2, rad = Math.random() * 0.9;
+        spr.position.set(Math.cos(a) * rad, 1.1 + Math.random() * 0.8, Math.sin(a) * rad);
+        spr.renderOrder = 10;
+        grp.add(spr);
+        smokes.push({ spr, delay: Math.random() * 0.22, rise: 2.2 + Math.random() * 1.6,
+          driftX: (Math.random() - 0.5) * 1.4, driftZ: (Math.random() - 0.5) * 1.4,
+          size: 2.6 + Math.random() * 2.2 });
+      }
+    }
+    // chingariyaan (sparks) ek Points me
+    const N = 130;
+    const pos = new Float32Array(N * 3);
+    const vel = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 3.5 + Math.random() * 8.5;
+      pos[i * 3] = 0; pos[i * 3 + 1] = 0.75; pos[i * 3 + 2] = 0;
+      vel[i * 3] = Math.cos(a) * sp;
+      vel[i * 3 + 1] = 3.2 + Math.random() * 6.5;
+      vel[i * 3 + 2] = Math.sin(a) * sp;
+    }
+    const sgeo = new THREE.BufferGeometry();
+    sgeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const sparks = new THREE.Points(sgeo, new THREE.PointsMaterial({
+      size: 0.11, map: tex.glow, color: 0xffb347, transparent: true, opacity: 1,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    sparks.frustumCulled = false; sparks.renderOrder = 10;
+    grp.add(sparks);
+    // zameen par shockwave ring
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 40),
+      new THREE.MeshBasicMaterial({ color: 0xff8a3c, transparent: true, opacity: 0.75,
+        depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+        polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; ring.renderOrder = 8;
+    ring.userData.noShoot = true;
+    grp.add(ring);
+    // udta malba
+    const debris = [];
+    const dmat = new THREE.MeshStandardMaterial({ color: 0x241a14, roughness: 1 });
+    for (let i = 0; i < 12; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.09 + Math.random() * 0.16, 0.05 + Math.random() * 0.1, 0.09 + Math.random() * 0.16), dmat);
+      m.position.set(0, 0.8, 0); m.castShadow = true;
+      const a = Math.random() * Math.PI * 2, sp = 2.5 + Math.random() * 6;
+      grp.add(m);
+      debris.push({ mesh: m, vx: Math.cos(a) * sp, vy: 4 + Math.random() * 5, vz: Math.sin(a) * sp,
+        rx: (Math.random() - 0.5) * 14, rz: (Math.random() - 0.5) * 14 });
+    }
+    const light = new THREE.PointLight(0xff7722, 7.5, 26);
+    light.position.y = 1.7;
+    grp.add(light);
+    this.scene.add(grp);
+    this._blastEffects.push({ grp, t: 0, dur: 2.6, fireball, flames, smokes, sparks, vel, ring, debris, dmat, light });
+  }
+
+  _disposeBlastEffect(fx) {
+    this.scene.remove(fx.grp);
+    fx.grp.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) m.dispose(); // texture shared hai, dispose nahi
+      }
+    });
+  }
+
+  _updateExplosionEffects(delta) {
+    if (!this._blastEffects || !this._blastEffects.length) return;
+    for (let i = this._blastEffects.length - 1; i >= 0; i--) {
+      const fx = this._blastEffects[i];
+      fx.t += delta;
+      const t = fx.t;
+      // fireball: tez phail ke bujhta hai
+      const fb = Math.min(1, t / 0.55);
+      const fbs = 1.4 + fb * 6.4;
+      fx.fireball.scale.set(fbs, fbs * 0.88, 1);
+      fx.fireball.position.y = 1.15 + t * 1.5;
+      fx.fireball.material.opacity = 0.98 * Math.max(0, 1 - t / 0.6);
+      // laptein: uth ke sikudti hain
+      const fl = t < 0.16 ? t / 0.16 : Math.max(0, 1 - (t - 0.16) / 0.85);
+      fx.flames.scale.set(0.55 + fl * 0.65, 0.35 + fl * 0.95, 0.55 + fl * 0.65);
+      if (fx.flames.userData.mat) fx.flames.userData.mat.opacity = 0.95 * Math.min(1, fl * 1.6);
+      fx.flames.rotation.y += delta * 1.7;
+      // dhuaan: dheere uth ke phailta, aakhir me gayab
+      for (const sm of fx.smokes) {
+        const lt = Math.max(0, t - sm.delay);
+        const k = Math.min(1, lt / 2.1);
+        sm.spr.position.y += delta * sm.rise * (1 - k * 0.55);
+        sm.spr.position.x += delta * sm.driftX;
+        sm.spr.position.z += delta * sm.driftZ;
+        const sc = sm.size * (0.45 + k * 1.35);
+        sm.spr.scale.set(sc, sc * 0.9, 1);
+        sm.spr.material.opacity = 0.5 * Math.sin(Math.PI * Math.min(1, k * 1.06));
+      }
+      // chingariyaan gravity ke saath girti hain
+      const arr = fx.sparks.geometry.attributes.position.array;
+      for (let j = 0; j < arr.length; j += 3) {
+        fx.vel[j + 1] -= 13.5 * delta;
+        arr[j] += fx.vel[j] * delta;
+        arr[j + 1] = Math.max(0.04, arr[j + 1] + fx.vel[j + 1] * delta);
+        arr[j + 2] += fx.vel[j + 2] * delta;
+      }
+      fx.sparks.geometry.attributes.position.needsUpdate = true;
+      fx.sparks.material.opacity = Math.max(0, 1 - t / 1.15);
+      // shockwave ring phail ke gayab
+      const rk = Math.min(1, t / 0.65);
+      const rs = 0.6 + rk * 8.6;
+      fx.ring.scale.set(rs, rs, 1);
+      fx.ring.material.opacity = 0.75 * (1 - rk);
+      // malba ud ke girta hai
+      for (const d of fx.debris) {
+        d.vy -= 15 * delta;
+        d.mesh.position.x += d.vx * delta;
+        d.mesh.position.y = Math.max(0.05, d.mesh.position.y + d.vy * delta);
+        d.mesh.position.z += d.vz * delta;
+        d.mesh.rotation.x += d.rx * delta;
+        d.mesh.rotation.z += d.rz * delta;
+      }
+      fx.light.intensity = 7.5 * Math.max(0, 1 - t / 0.85);
+      if (t >= fx.dur) {
+        this._disposeBlastEffect(fx);
+        this._blastEffects.splice(i, 1);
+      }
+    }
   }
 
   // v3.74 gate warning: zombie is gate se aa raha hai
@@ -2695,6 +2981,7 @@ class CityEnvironment {
 
   update(delta, time) {
     this._updateBreach(delta); // v3.81 boss breach malba/dhool
+    this._updateExplosionEffects(delta); // v3.88 laal drum blast effect
     // v3.55: clouds drift + distant lightning.
     this._updateSky(delta);
     this._updateOutsideCity(delta, time);
@@ -2845,6 +3132,7 @@ class CityEnvironment {
         }
         // v3.74 invisible gate wall sirf player ke liye, zombie gate se ghusta hai
         if (forZombie && obs.playerOnly) continue;
+        if (obs.disabled) continue; // v3.88 phata drum raasta nahi rokta
 
         // If player has jumped completely on top or over the obstacle, skip horizontal collision
         if (playerY >= obs.height - 0.05) {
@@ -2931,6 +3219,7 @@ class CityEnvironment {
   // Check horizontal collision for player capsule using exact Oriented Bounding Boxes (OBB)
   checkCollision(newX, newZ, playerRadius, playerY) {
     for (const obs of this.obstacles) {
+      if (obs.disabled) continue; // v3.88 phata drum
       if (playerY >= obs.height - 0.05) {
         continue;
       }

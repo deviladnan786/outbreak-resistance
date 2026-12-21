@@ -3934,7 +3934,13 @@ class PlayerOperator {
           const h = hits[0];
           hitDist = h.distance;
           const zb = h.object.userData ? h.object.userData.zombie : null;
-          if (zb && zb.alive) {
+          const drum = h.object.userData ? h.object.userData.explosiveDrum : null;
+          if (drum && drum.active && window.game && window.game.explodeDrum) {
+            // v3.88 laal drum par goli = blast
+            window.game.explodeDrum(drum);
+            if (window.showHitMarker) window.showHitMarker(false, true);
+            this.spawnImpactSparks(h.point, 0xff7733);
+          } else if (zb && zb.alive) {
             // Headshot: hit point above the zombie's shoulders = 2x damage.
             // Leg hit: hit point below hip height damages the legs too
             // (cripple system: enough leg damage -> stumble, then crawl).

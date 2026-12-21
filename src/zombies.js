@@ -656,6 +656,9 @@ class Zombie {
     this.damageDealt = false;
     this.attackCooldown = 0; // seconds before this zombie may swing again
     this.deathT = 0;
+    this._blastVel = null; // v3.88 drum blast me udta zombie {x,y,z}
+    this._blastLethal = false;
+    this._burnT = 0; this._burnSprites = null;
     // v3.18 — 70% ZONE DAMAGE: hits to the upper body (shoulder) and the
     // stomach/groin accumulate separately. When a zone has taken 70% of
     // maxHp, the zombie plays that zone's fall animation and stands back
@@ -1028,6 +1031,13 @@ class Zombie {
 
   takeDamage(amount, isLegHit, legAmount, hitY) {
     if (!this.alive || this.state === 'dying') return;
+    // v3.88: hawa me udte (blast) zombie ko goli/melee lage to jaan
+    // ghatti hai par state nahi badalta — girne par hi marta/uthta hai.
+    if (this.state === 'blast') {
+      this.hp -= amount; this._drawHpBar();
+      if (this.hp <= 0 && this.typeKey !== 'skeleton') this._blastLethal = true;
+      return;
+    }
     this.hp -= amount;
     this._drawHpBar();
     const isWalker = this.typeKey === 'walker';
@@ -1060,6 +1070,12 @@ class Zombie {
           this.deathT = 1.6;
           this.playClip(this.cfg.crawl, 0.08);
         }
+      } else if (this._blastDeath && this.actions[isWalker ? 'dying_lying_revenant' : 'dying_lying']) {
+        // v3.88: blast se ud ke gira zombie zameen par leta hua marta
+        // hai (khade hokar death clip nahi chalega — ajeeb lagega).
+        const bdClip = isWalker ? 'dying_lying_revenant' : 'dying_lying';
+        this.deathT = deathDur(bdClip);
+        this.playOnce(bdClip, 0.08);
       } else if (this.actions[isWalker ? 'zombie_dying_revenant' : 'zombie_dying'] && Math.random() < 0.5) {
         // STANDING DEATH VARIETY (v3.18, walker added v3.21): 50/50
         // between the zombie's configured death and the extra 'zombie_dying'
@@ -1192,6 +1208,154 @@ class Zombie {
     this._hpTex.needsUpdate = true;
   }
 
+
+  // v3.88 EXPLOSIVE DRUM (Zakariya approved plan):
+  //  bilkul paas (<=3.2m): ud ke jalta hua door girega, mar jayega
+  //  thoda door (<=6m):    ud ke girega, aadhi jaan jayegi, uth ke aayega
+  //  zyada door (<=9m):    dhakka/ladkhadahat, kam damage
+  //  bahut door (>9m):     kuch nahi
+  // Boss blast se marta nahi — zor damage (jaan 1 par rukti hai) aur
+  // peeche feka jata hai. Crawler gir ke bhi crawler hi rahega.
+  applyExplosion(cx, cz) {
+    if (!this.alive || this.state === 'dying' || this.state === 'blast' || this.state === 'cutscene') return false;
+    const dx = this.scene.position.x - cx;
+    const dz = this.scene.position.z - cz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 9) return false;
+    const isBoss = this.typeKey === 'skeleton';
+    let dirX, dirZ;
+    if (dist > 0.05) { dirX = dx / dist; dirZ = dz / dist; }
+    else { const a = Math.random() * Math.PI * 2; dirX = Math.cos(a); dirZ = Math.sin(a); }
+    let dmg, hSpeed, vSpeed, burn;
+    if (dist <= 3.2) {
+      dmg = isBoss ? 160 : 9999; hSpeed = isBoss ? 6.2 : 9.5; vSpeed = isBoss ? 5.2 : 7.6; burn = 2.4;
+    } else if (dist <= 6) {
+      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); hSpeed = isBoss ? 5.0 : 7.4; vSpeed = isBoss ? 4.4 : 6.2; burn = 1.6;
+    } else {
+      dmg = isBoss ? 45 : 10; hSpeed = isBoss ? 3.2 : 4.6; vSpeed = 3.1; burn = 0.7;
+    }
+    if (isBoss) dmg = Math.min(dmg, Math.max(0, this.hp - 1)); // boss blast se nahi marega
+    this.hp -= dmg;
+    this._drawHpBar();
+    this._blastLethal = !isBoss && this.hp <= 0;
+    this.entryTarget = null;
+    this.damageDealt = true; // udte hue attack damage na lage
+    this.state = 'blast';
+    this.stateT = 0;
+    this._blastVel = { x: dirX * hSpeed, y: vSpeed, z: dirZ * hSpeed };
+    this._blastSpin = (Math.random() < 0.5 ? -1 : 1) * (3.2 + Math.random() * 2.4);
+    this._blastDir = { x: dirX, z: dirZ };
+    this.scene.rotation.y = Math.atan2(dirX, dirZ);
+    this.playClip(this.cfg.hit, 0.05); // apni hi hit clip, hawa me tadapta
+    this._startBurnFx(burn);
+    return true;
+  }
+
+  // Jalta hua zombie: shareer par aag ke sprite (procedural canvas,
+  // ek baar banta hai, sab zombie share karte hain — koi download nahi)
+  _startBurnFx(dur) {
+    this._burnT = Math.max(this._burnT || 0, dur);
+    if (this._burnSprites) return;
+    if (!Zombie._burnTex) {
+      const c = document.createElement('canvas'); c.width = 128; c.height = 192;
+      const g = c.getContext('2d');
+      for (const t of [{ x: 64, w: 36, h: 186 }, { x: 38, w: 25, h: 142 }, { x: 90, w: 27, h: 154 }, { x: 52, w: 20, h: 164 }, { x: 78, w: 19, h: 128 }]) {
+        const grad = g.createLinearGradient(0, 192, 0, 192 - t.h);
+        grad.addColorStop(0, 'rgba(255,138,42,0.98)');
+        grad.addColorStop(0.4, 'rgba(250,96,14,0.92)');
+        grad.addColorStop(0.78, 'rgba(214,44,3,0.6)');
+        grad.addColorStop(1, 'rgba(170,28,0,0.05)');
+        g.fillStyle = grad;
+        g.beginPath();
+        g.moveTo(t.x, 192 - t.h);
+        g.bezierCurveTo(t.x + t.w * 0.62, 192 - t.h * 0.62, t.x + t.w * 0.55, 192 - t.h * 0.22, t.x + t.w * 0.34, 188);
+        g.bezierCurveTo(t.x + t.w * 0.16, 194, t.x - t.w * 0.16, 194, t.x - t.w * 0.34, 188);
+        g.bezierCurveTo(t.x - t.w * 0.55, 192 - t.h * 0.22, t.x - t.w * 0.62, 192 - t.h * 0.62, t.x, 192 - t.h);
+        g.fill();
+      }
+      Zombie._burnTex = new THREE.CanvasTexture(c);
+    }
+    this._burnSprites = [];
+    const invS = this._invScale || 1;
+    const spots = this.crawling ? [[0, 0.45, 0, 1.15]] : [[0, 0.85, 0, 1.5], [0.16, 1.45, 0.08, 1.05], [-0.18, 0.35, -0.06, 0.95]];
+    for (const [x, y, z, sc] of spots) {
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: Zombie._burnTex, transparent: true, opacity: 0.92,
+        depthWrite: false, blending: THREE.AdditiveBlending
+      }));
+      spr.position.set(x * invS, y * invS, z * invS);
+      spr.scale.set(sc * invS, sc * 1.45 * invS, 1);
+      spr.renderOrder = 9;
+      spr.userData.baseScale = sc;
+      this.scene.add(spr);
+      this._burnSprites.push(spr);
+    }
+  }
+
+  _updateBurnFx(dt) {
+    if (!this._burnSprites) return;
+    if (this._burnT > 0) this._burnT -= dt;
+    const invS = this._invScale || 1;
+    const flick = 0.88 + Math.sin(performance.now() * 0.03 + this.scene.position.x) * 0.14;
+    const fade = Math.max(0, Math.min(1, this._burnT / 0.45));
+    for (const spr of this._burnSprites) {
+      spr.material.opacity = 0.92 * fade;
+      const bs = spr.userData.baseScale * flick;
+      spr.scale.set(bs * invS, bs * 1.45 * invS, 1);
+    }
+    if (this._burnT <= 0 && this.state !== 'blast') {
+      for (const spr of this._burnSprites) { this.scene.remove(spr); spr.material.dispose(); }
+      this._burnSprites = null;
+    }
+  }
+
+  // Blast me udna: gravity, tumble, zameen par girna.
+  _updateBlast(dt, environment) {
+    const v = this._blastVel || { x: 0, y: 0, z: 0 };
+    v.y -= 17.5 * dt;
+    const drag = Math.exp(-0.55 * dt);
+    v.x *= drag; v.z *= drag;
+    this.scene.position.x += v.x * dt;
+    this.scene.position.z += v.z * dt;
+    this.scene.position.y += v.y * dt;
+    // arena ke andar hi gire
+    this.scene.position.x = Math.max(-30.6, Math.min(30.6, this.scene.position.x));
+    this.scene.position.z = Math.max(-30.6, Math.min(30.6, this.scene.position.z));
+    if (environment && environment.resolveCollisions) {
+      if (!this._blastTmpVel) this._blastTmpVel = new THREE.Vector3();
+      this._blastTmpVel.set(v.x, 0, v.z);
+      environment.resolveCollisions(this.scene.position, this._blastTmpVel, this.cfg.radius, this.scene.position.y, null, true);
+      v.x = this._blastTmpVel.x; v.z = this._blastTmpVel.z;
+    }
+    // hawa me palti (tumble) — udne ki disha ke lambvat
+    const spin = (this._blastSpin || 4) * dt;
+    this.scene.rotation.x += spin * (this._blastDir ? this._blastDir.z : 1);
+    this.scene.rotation.z -= spin * (this._blastDir ? this._blastDir.x : 0);
+    const groundY = (environment && environment.getGroundHeightAt)
+      ? environment.getGroundHeightAt(this.scene.position.x, this.scene.position.z, this.cfg.radius) : 0;
+    if (this.scene.position.y <= groundY && v.y < 0) {
+      this.scene.position.y = groundY;
+      this.scene.rotation.x = 0; this.scene.rotation.z = 0;
+      this._blastVel = null;
+      if (this._blastLethal || this.hp <= 0) {
+        // jalta hua gira aur wahin mar gaya
+        this._blastDeath = true;
+        this.state = 'chase'; // takeDamage death branch state set karega
+        this.hp = Math.min(this.hp, 1);
+        this.takeDamage(9999, false, 0, this.scene.position.y + 1.2);
+      } else if (this.crawling) {
+        this.state = 'chase';
+        this.playClip(this.cfg.crawl, 0.12); // crawler gira bhi to crawler hi
+      } else if (!this.startZoneFall('shoulder')) {
+        this.state = 'hit';
+        this.stateT = 0.75;
+        this.playClip(this.cfg.hit, 0.06);
+      }
+      // zonefall safal ho to state wahi set kar chuka hai (boss kip-up karega)
+    }
+    return true;
+  }
+
   update(dt, player, zombies, environment) {
     if (!this.alive) return false;
     this.mixer.update(dt);
@@ -1207,6 +1371,10 @@ class Zombie {
     }
     // Enrage cooldown ticks down (boss only — other zombies never set it).
     if (this._enrageCooldown > 0) this._enrageCooldown -= dt;
+    this._updateBurnFx(dt); // v3.88 jalta zombie (udte/gire/marte hue)
+    // v3.88 blast me udta zombie: ground clamp/root-tilt se pehle
+    // physics chalegi warna clamp use zameen par kheench lega.
+    if (this.state === 'blast') return this._updateBlast(dt, environment);
 
     // ROOT-TILT FIX: the walk clip rotates the character root for the
     // prisoner/zombiegirl rigs (measured ~0.75 rad / 43 deg pitch). The
@@ -1992,11 +2160,13 @@ class ZombieManager {
 
   getZombieMeshes() {
     // Only meshes of zombies that are still alive and not dying
-    return this.hitMeshes.filter((m) => m.userData.zombie && m.userData.zombie.alive && m.userData.zombie.state !== 'dying');
+    return this.hitMeshes.filter((m) => m.userData.zombie && m.userData.zombie.alive && m.userData.zombie.state !== 'dying' && m.userData.zombie.state !== 'blast'); // v3.88 udte zombie par goli nahi (girne par lagegi)
   }
 
   startWave(n) {
     this.wave = n;
+    // v3.88 har wave me laal blast drum wapas aa jayenge
+    if (this.environment && this.environment.resetExplosiveDrums) this.environment.resetExplosiveDrums();
     const comp = waveComp(n);
     this.toSpawn = [];
     for (const key of Object.keys(comp)) {
@@ -2103,6 +2273,13 @@ class ZombieManager {
     this.scene.add(vial);
     this.xpVials.push({ mesh: vial, value: zombie.cfg.xp, bob: Math.random() * Math.PI * 2 });
     this.updateWaveHUD();
+  }
+
+  // v3.88 laal drum blast: dayre ke andar ke zombie udenge/jalenge
+  applyExplosion(cx, cz) {
+    let hit = 0;
+    for (const z of [...this.zombies]) if (z.applyExplosion && z.applyExplosion(cx, cz)) hit++;
+    return hit;
   }
 
   damagePlayer(dmg) {
@@ -2279,7 +2456,7 @@ class ZombieManager {
       if (window.soundEngine && window.soundEngine.syncZombieGroans) {
         const entries = [];
         for (const z of this.zombies) {
-          if (!z.alive || z.state === 'dying') continue;
+          if (!z.alive || z.state === 'dying' || z.state === 'blast') continue; // v3.88 udta zombie groan nahi
           const d = z.scene.position.distanceTo(this.player.position);
           const range = z.typeKey === 'skeleton' ? 36 : 18;
           const vol = Math.max(0, Math.min(1, 1 - (d - 2) / range));

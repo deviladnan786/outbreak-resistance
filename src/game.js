@@ -713,6 +713,7 @@ class OutbreakGame {
     if (_skipBtn) _skipBtn.classList.add('hidden');
     this.hideThreatBanner();
     if (this.environment && this.environment.resetBossBreach) this.environment.resetBossBreach();
+    if (this.environment && this.environment.resetExplosiveDrums) this.environment.resetExplosiveDrums(); // v3.88 restart par drum wapas
     zm.gameOver = false;
     zm.breakActive = false;
     zm.updateWaveHUD();
@@ -2029,6 +2030,37 @@ class OutbreakGame {
     // prompt here too (same call order: pause first, prompt second).
     this._applyPortraitPause();
     this._syncRotatePrompt();
+  }
+
+  // v3.88 EXPLOSIVE DRUM (Zakariya approved): laal drum goli lagte
+  // phatega — badi aag/dhuaan, zor awaaz, camera shake doori ke hisaab
+  // se. Zombie dayre ke hisaab se udenge/jalenge (zombies.js), player
+  // bilkul paas ho to chot, thoda door ho to sirf camera hilega.
+  // Paas wala dusra laal drum chain me thodi der baad phatega.
+  explodeDrum(drum) {
+    if (!drum || !this.environment || !this.environment.detonateExplosiveDrum(drum)) return false;
+    const p = this.player;
+    const pd = p ? Math.hypot(p.position.x - drum.x, p.position.z - drum.z) : 30;
+    if (window.soundEngine && window.soundEngine.playExplosion) {
+      window.soundEngine.playExplosion(pd <= 6 ? 1 : pd <= 12 ? 0.8 : pd <= 20 ? 0.55 : 0.35);
+    }
+    this.addTrauma(pd <= 6 ? 0.9 : pd <= 12 ? 0.6 : pd <= 20 ? 0.38 : 0.18);
+    if (this.zombieManager && this.zombieManager.applyExplosion) {
+      this.zombieManager.applyExplosion(drum.x, drum.z);
+    }
+    // player ko chot sirf paas hone par; door ho to sirf shake (upar)
+    if (p && !p.isDying && this.zombieManager) {
+      const dmg = pd <= 3.2 ? 35 : pd <= 6 ? 18 : pd <= 9 ? 6 : 0;
+      if (dmg > 0) this.zombieManager.damagePlayer(dmg);
+    }
+    // chain: 4.5m ke andar wala dusra laal drum bhi phatega
+    for (const other of this.environment.explosiveDrums || []) {
+      if (other !== drum && other.active &&
+          Math.hypot(other.x - drum.x, other.z - drum.z) <= 4.5) {
+        setTimeout(() => { if (!this.isPaused) this.explodeDrum(other); }, 150);
+      }
+    }
+    return true;
   }
 
   // Trauma-based camera shake (game-feel): shake = trauma^2, summed sines
