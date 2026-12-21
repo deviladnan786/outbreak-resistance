@@ -1244,14 +1244,38 @@ class Zombie {
     let dirX, dirZ;
     if (dist > 0.05) { dirX = dx / dist; dirZ = dz / dist; }
     else { const a = Math.random() * Math.PI * 2; dirX = Math.cos(a); dirZ = Math.sin(a); }
-    let dmg, hSpeed, vSpeed, burn;
+    let dmg, burn;
     if (dist <= 3.2) {
-      dmg = isBoss ? 160 : 9999; hSpeed = 13.5; vSpeed = 10.5; burn = 2.4; // v3.90 aur door + aur upar
+      dmg = isBoss ? 160 : 9999; burn = 2.4;
     } else if (dist <= 6) {
-      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); hSpeed = 10.5; vSpeed = 8.6; burn = 1.6;
+      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); burn = 1.6;
     } else {
-      dmg = isBoss ? 45 : 10; hSpeed = 6.4; vSpeed = 4.4; burn = 0.7;
+      dmg = isBoss ? 45 : 10; burn = 0.7;
     }
+    // v3.93 BLAST PHYSICS (Zakariya): har zombie apne angle/distance
+    // par natural projectile arc me ude — koi bahut upar, koi bahut
+    // aage, koi thoda upar. Launch speed doori se lagatar ghat-ti
+    // hai (zone ke hisaab se ek-si nahi), har zombie ka angle aur
+    // taakat thodi alag (wazan ka farak), disha me halka phailav.
+    // Gravity arc ko smooth rakhti hai, upar-neeche jhatka nahi.
+    const power = (dist <= 3.2 ? 19 - dist * 0.8
+      : dist <= 6 ? 16.4 - (dist - 3.2) * 1.2
+      : 13 - (dist - 6) * 1.35) * (0.88 + Math.random() * 0.24);
+    let angleDeg = dist <= 3.2 ? 35 + Math.random() * 33
+      : dist <= 6 ? 28 + Math.random() * 30
+      : 18 + Math.random() * 24;
+    const arcKind = Math.random();
+    if (arcKind < 0.3) angleDeg += 10;       // uncha arc — bahut upar
+    else if (arcKind > 0.7) angleDeg -= 10;  // chapta arc — bahut aage
+    angleDeg = Math.max(14, Math.min(70, angleDeg));
+    const spread = (Math.random() - 0.5) * 0.24; // ±~7° disha phailav
+    const cosS = Math.cos(spread), sinS = Math.sin(spread);
+    const launchDirX = dirX * cosS - dirZ * sinS;
+    const launchDirZ = dirX * sinS + dirZ * cosS;
+    const rad = angleDeg * Math.PI / 180;
+    const hSpeed = power * Math.cos(rad);
+    const vSpeed = power * Math.sin(rad);
+    this._blastLaunch = { angleDeg: Math.round(angleDeg), speed: +power.toFixed(1), dist: +dist.toFixed(1) };
     if (isBoss) dmg = Math.min(dmg, Math.max(0, this.hp - 1)); // boss blast se nahi marega
     this.hp -= dmg;
     this._drawHpBar();
@@ -1285,9 +1309,9 @@ class Zombie {
     }
     this.state = 'blast';
     this.stateT = 0;
-    this._blastVel = { x: dirX * hSpeed, y: vSpeed, z: dirZ * hSpeed };
-    this._blastSpin = (Math.random() < 0.5 ? -1 : 1) * (3.2 + Math.random() * 2.4);
-    this._blastDir = { x: dirX, z: dirZ };
+    this._blastVel = { x: launchDirX * hSpeed, y: vSpeed, z: launchDirZ * hSpeed };
+    this._blastSpin = (Math.random() < 0.5 ? -1 : 1) * (2.2 + Math.random() * 2.8);
+    this._blastDir = { x: launchDirX, z: launchDirZ };
     this.scene.rotation.y = Math.atan2(dirX, dirZ);
     this.playClip(this.cfg.hit, 0.05); // apni hi hit clip, hawa me tadapta
     const screamed = this._startBurnFx(burn); // v3.91 jalti cheekh usi pal
@@ -1374,15 +1398,21 @@ class Zombie {
     }
   }
 
-  // Blast me udna: gravity, tumble, zameen par girna.
+  // Blast me udna: natural projectile — gravity arc smooth rakhti
+  // hai. v3.93: chhote substep (max 1/120s) taaki kam FPS par bhi
+  // upar-neeche jhatka na lage, arc har frame ek-si bane.
   _updateBlast(dt, environment) {
     const v = this._blastVel || { x: 0, y: 0, z: 0 };
-    v.y -= 17.5 * dt;
-    const drag = Math.exp(-0.55 * dt);
-    v.x *= drag; v.z *= drag;
-    this.scene.position.x += v.x * dt;
-    this.scene.position.z += v.z * dt;
-    this.scene.position.y += v.y * dt;
+    const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+    const sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      v.y -= 15.5 * sdt;
+      const drag = Math.exp(-0.18 * sdt);
+      v.x *= drag; v.z *= drag;
+      this.scene.position.x += v.x * sdt;
+      this.scene.position.z += v.z * sdt;
+      this.scene.position.y += v.y * sdt;
+    }
     // arena ke andar hi gire
     this.scene.position.x = Math.max(-30.6, Math.min(30.6, this.scene.position.x));
     this.scene.position.z = Math.max(-30.6, Math.min(30.6, this.scene.position.z));

@@ -190,17 +190,28 @@ class SoundEngine {
   }
 
   // Play a decoded real sample through the master gain. Returns true if played.
-  playSample(name, volume = 1) {
+  playSample(name, volume = 1, delay = 0, pan = 0) {
     if (!this.ctx || !this.enabled) return false;
     const buf = this.buffers[name];
     if (!buf) return false;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(Math.max(0, Math.min(1, volume)), this.ctx.currentTime);
+    const at = this.ctx.currentTime + Math.max(0, delay || 0);
+    g.gain.setValueAtTime(Math.max(0, Math.min(1, volume)), at);
     src.connect(g);
-    g.connect(this.masterGain);
-    src.start();
+    // v3.93: direction — awaaz usi taraf se aaye jidhar zombie hai
+    // (left wala left kaan, right wala right kaan), lage munh se
+    // nikal rahi hai. StereoPanner na ho to seedha master.
+    if (pan && this.ctx.createStereoPanner) {
+      const p = this.ctx.createStereoPanner();
+      p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), at);
+      g.connect(p);
+      p.connect(this.masterGain);
+    } else {
+      g.connect(this.masterGain);
+    }
+    src.start(at);
     return true;
   }
 
@@ -692,29 +703,78 @@ class SoundEngine {
 
   // v3.91 — aag lagne par jalti cheekh (Zakariya picks): boss ke
   // alawa har zombie par cheekh1 (lambi) ya cheekh4 (chhoti) me se
-  // EK, baari-baari badalti hui — ek zombie, ek cheekh. Boss par
+  // EK, har zombie par random mix — ek zombie, ek cheekh. Boss par
   // cheekh5. Har cheekh apna alag one-shot source hai, ek zombie ki
   // cheekh dusre ki cheekh/groan ko rokti nahi. Volume doori se
   // (groan wali hi range: aam ~18m, boss ~36m). Pitch change nahi.
   playBurningScream(typeKey, zombie) {
     const isBoss = typeKey === 'skeleton' || typeKey === 'boss';
-    let name;
-    if (isBoss) {
-      name = 'bossBurnScream5';
-    } else {
-      const i = (this._burnScreamIdx || 0) % 2;
-      this._burnScreamIdx = i + 1;
-      name = i === 0 ? 'burnScream1' : 'burnScream4';
-    }
+    // v3.93 FIX (Zakariya: baar-baar pehli lambi cheekh hi sun rahi,
+    // chauthi nahi; aur lambi-chhoti-lambi fixed pattern bhi NAHI):
+    // har zombie ki cheekh RANDOM hogi — kuch lambi, kuch chhoti,
+    // mix. Bas ek blast me kai zombie hon to dono awaazein pakki
+    // sunai dein (dusra zombie pehle se alag cheekhega, uske baad
+    // phir random). Door wale zombie ki cheekh sunai diye bina
+    // hisaab me nahi ginegi, aur ek saath wali cheekhen halki si
+    // der se ek-ke-baad-ek chalengi taaki lambi (1.48s) chhoti
+    // (0.56s) ko dabaye nahi, har zombie alag sunai de.
     let vol = 0.95;
+    let pan = 0;
     const player = window.game && window.game.player;
     if (zombie && zombie.scene && player && player.position) {
       const d = zombie.scene.position.distanceTo(player.position);
       const range = isBoss ? 36 : 18;
       vol = 0.95 * Math.max(0, Math.min(1, 1 - (d - 2) / range));
-      if (vol <= 0.02) return false; // bahut door — sunai hi nahi degi
+      if (vol <= 0.02) return false; // bahut door — hisaab me nahi ginegi
+      // Direction: camera ke right ki taraf zombie kitna hai —
+      // utna hi awaaz us kaan ki taraf (har zombie apni jagah se).
+      const cam = window.game.camera;
+      if (cam && cam.matrixWorld && d > 0.1) {
+        const e = cam.matrixWorld.elements;
+        let rx = e[0], rz = e[2];
+        const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+        const dx = (zombie.scene.position.x - player.position.x) / d;
+        const dz = (zombie.scene.position.z - player.position.z) / d;
+        pan = Math.max(-0.85, Math.min(0.85, (rx * dx + rz * dz) * 0.85));
+      }
     }
-    return this.playSample(name, vol);
+    if (!this.ctx || !this.enabled) return false;
+    const now = this.ctx.currentTime;
+    let name;
+    if (isBoss) {
+      name = 'bossBurnScream5';
+    } else {
+      // Ek blast = 0.6s ke andar aayi cheekhen ek group. Group ke
+      // dusre zombie ko pehle se ALAG cheekh milegi (dono awaazein
+      // sunai dein), baaki sab random — fixed pattern nahi.
+      let grp = this._burnScreamGroup;
+      if (!grp || now > grp.until) {
+        grp = this._burnScreamGroup = { until: now + 0.6, voices: new Set(), count: 0 };
+      } else {
+        grp.until = Math.max(grp.until, now + 0.6);
+      }
+      if (grp.count >= 1 && grp.voices.size === 1) {
+        name = grp.voices.has('burnScream1') ? 'burnScream4' : 'burnScream1';
+      } else {
+        name = Math.random() < 0.5 ? 'burnScream1' : 'burnScream4';
+      }
+    }
+    if (!this.buffers[name]) return false;
+    // Ek saath blast wali cheekhen 0.22s ke antar se — chhoti cheekh
+    // lambi ke neeche dabegi nahi, har zombie alag sunai dega.
+    const last = this._lastBurnScreamAt || 0;
+    const delay = Math.min(0.66, Math.max(0, last + 0.22 - now));
+    const gain = name === 'burnScream4' ? Math.min(1, vol * 1.15)
+      : name === 'burnScream1' ? vol * 0.92 : vol;
+    const played = this.playSample(name, gain, delay, pan);
+    if (played) {
+      this._lastBurnScreamAt = now + delay;
+      if (!isBoss) {
+        this._burnScreamGroup.voices.add(name);
+        this._burnScreamGroup.count++;
+      }
+    }
+    return played;
   }
 
   playFootstep(isSprint = false) {
