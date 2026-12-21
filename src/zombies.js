@@ -949,10 +949,15 @@ class Zombie {
     const dx = player.position.x - this.scene.position.x;
     const dz = player.position.z - this.scene.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 6.5 || dist > 19) return 0;
+    // v3.99 Zakariya: thoda door se dekhe to kude, bahut door ho to
+    // pehle chaal se paas aaye. Player peeche ho to chase me ghum ke
+    // dekhega, phir kudega. Player ka boss ko dekhna zaroori nahi.
+    if (dist < 6.5 || dist > 16) return 0;
     const fx = Math.sin(this.scene.rotation.y), fz = Math.cos(this.scene.rotation.y);
-    if ((fx * dx + fz * dz) / dist <= 0.35) return 0; // player saamne nahi
-    // beech me unchi rukawat (gaadi/deewaar) ho to saaf nahi dikhta
+    if ((fx * dx + fz * dz) / dist <= 0.5) return 0; // player saamne nahi, pehle ghume
+    // beech me gaadi/obstacle ho to bhi upar se kood ke aayega —
+    // arc obstacle height se clear rakhenge (launch par apex badhega)
+    this._bossJumpObstacleH = 0;
     const env = environment || (this.manager && this.manager.environment);
     if (env && env.obstacles) {
       const steps = Math.ceil(dist / 0.7);
@@ -966,7 +971,9 @@ class Zombie {
           const rot = obs.rotY || 0, cos = Math.cos(rot), sin = Math.sin(rot);
           const ox = x - obs.x, oz = z - obs.z;
           const lx = ox * cos - oz * sin, lz = ox * sin + oz * cos;
-          if (Math.abs(lx) <= obs.width / 2 && Math.abs(lz) <= obs.depth / 2) return 0;
+          if (Math.abs(lx) <= obs.width / 2 && Math.abs(lz) <= obs.depth / 2) {
+            this._bossJumpObstacleH = Math.max(this._bossJumpObstacleH, obs.height || 0);
+          }
         }
       }
     }
@@ -997,7 +1004,7 @@ class Zombie {
     const dist = Math.max(1, Math.hypot(dx, dz));
     const g = 18; // gravity (game-feel, blast wali se halki zyada)
     // doori zyada -> arc uncha aur waqt lamba (projectile physics)
-    const apex = Math.min(6.8, 2.6 + dist * 0.24); // 6.5m->4.2m, 12m->5.5m, 19m->6.8m
+    const apex = Math.min(7.6, Math.max(2.6 + dist * 0.24, (this._bossJumpObstacleH || 0) + 1.6)); // obstacle se upar clear
     const T = Math.sqrt(8 * apex / g);             // hawa ka kul waqt
     const groundY = (environment && environment.getGroundHeightAt)
       ? environment.getGroundHeightAt(tx, tz, this.cfg.radius) : 0;
