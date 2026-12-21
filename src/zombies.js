@@ -658,6 +658,7 @@ class Zombie {
     this.deathT = 0;
     this._blastVel = null; // v3.88 drum blast me udta zombie {x,y,z}
     this._blastLethal = false;
+    this._blastStaggerVel = null; // v3.89 boss blast par sirf zameen par peeche kadam {x,z}
     this._burnT = 0; this._burnSprites = null;
     // v3.18 — 70% ZONE DAMAGE: hits to the upper body (shoulder) and the
     // stomach/groin accumulate separately. When a zone has taken 70% of
@@ -1214,8 +1215,10 @@ class Zombie {
   //  thoda door (<=6m):    ud ke girega, aadhi jaan jayegi, uth ke aayega
   //  zyada door (<=9m):    dhakka/ladkhadahat, kam damage
   //  bahut door (>9m):     kuch nahi
-  // Boss blast se marta nahi — zor damage (jaan 1 par rukti hai) aur
-  // peeche feka jata hai. Crawler gir ke bhi crawler hi rahega.
+  // Boss blast se marta nahi — zor damage (jaan 1 par rukti hai), par
+  // v3.89 Zakariya: boss bada hai, udega/girega nahi. Pair zameen par
+  // rahenge, sirf halka ladkhadakar peeche kadam lega aur khada rahega.
+  // Baaki zombie pehle jaise hi udenge. Crawler gir ke bhi crawler hi rahega.
   applyExplosion(cx, cz) {
     if (!this.alive || this.state === 'dying' || this.state === 'blast' || this.state === 'cutscene') return false;
     const dx = this.scene.position.x - cx;
@@ -1228,18 +1231,43 @@ class Zombie {
     else { const a = Math.random() * Math.PI * 2; dirX = Math.cos(a); dirZ = Math.sin(a); }
     let dmg, hSpeed, vSpeed, burn;
     if (dist <= 3.2) {
-      dmg = isBoss ? 160 : 9999; hSpeed = isBoss ? 6.2 : 9.5; vSpeed = isBoss ? 5.2 : 7.6; burn = 2.4;
+      dmg = isBoss ? 160 : 9999; hSpeed = 9.5; vSpeed = 7.6; burn = 2.4;
     } else if (dist <= 6) {
-      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); hSpeed = isBoss ? 5.0 : 7.4; vSpeed = isBoss ? 4.4 : 6.2; burn = 1.6;
+      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); hSpeed = 7.4; vSpeed = 6.2; burn = 1.6;
     } else {
-      dmg = isBoss ? 45 : 10; hSpeed = isBoss ? 3.2 : 4.6; vSpeed = 3.1; burn = 0.7;
+      dmg = isBoss ? 45 : 10; hSpeed = 4.6; vSpeed = 3.1; burn = 0.7;
     }
     if (isBoss) dmg = Math.min(dmg, Math.max(0, this.hp - 1)); // boss blast se nahi marega
     this.hp -= dmg;
     this._drawHpBar();
     this._blastLethal = !isBoss && this.hp <= 0;
     this.entryTarget = null;
-    this.damageDealt = true; // udte hue attack damage na lage
+    this.damageDealt = true; // udte/ladkhadate hue attack damage na lage
+    if (isBoss) {
+      // v3.89: boss blast se UDTA/GIRTA nahi — khada rehta hai. Sirf
+      // zor damage, aag, apni hit clip aur zameen par halka peeche
+      // kadam (koi vertical velocity, koi tumble, koi zonefall/kip-up).
+      // Kadam doori se chhota hota hai: paas ~0.8m, beech ~0.55m,
+      // door ~0.3m — bada boss dhakke se feka hua nahi lagega.
+      const stepSpeed = dist <= 3.2 ? 1.9 : (dist <= 6 ? 1.45 : 0.85);
+      // Pehle se gire/kip-up/enrage-jump me ho to blast use khada nahi
+      // karega — sirf damage + aag, uski apni animation poori hogi.
+      if (this.state === 'zonefall' || this.state === 'kipup' ||
+          this.state === 'stumble' || this.state === 'enrage_jump') {
+        this._startBurnFx(burn);
+        return true;
+      }
+      this.state = 'hit';
+      this.stateT = dist <= 3.2 ? 0.8 : (dist <= 6 ? 0.65 : 0.5);
+      this._blastVel = null;
+      this._blastStaggerVel = { x: dirX * stepSpeed, z: dirZ * stepSpeed };
+      this.scene.rotation.x = 0;
+      this.scene.rotation.z = 0;
+      this.scene.rotation.y = Math.atan2(-dirX, -dirZ); // blast ki taraf munh, kadam peeche
+      this.playClip(this.crawling ? this.cfg.crawl : this.cfg.hit, 0.05);
+      this._startBurnFx(burn);
+      return true;
+    }
     this.state = 'blast';
     this.stateT = 0;
     this._blastVel = { x: dirX * hSpeed, y: vSpeed, z: dirZ * hSpeed };
@@ -1445,8 +1473,27 @@ class Zombie {
     }
 
     if (this.state === 'hit') {
+      // v3.89 boss blast stagger: sirf horizontal peeche kadam, height
+      // kabhi nahi badalti (pair zameen par), speed dheere-dheere rukti
+      // hai. Aam hit reaction me _blastStaggerVel null rehta hai.
+      if (this._blastStaggerVel) {
+        const sv = this._blastStaggerVel;
+        this.scene.position.x += sv.x * dt;
+        this.scene.position.z += sv.z * dt;
+        this.scene.position.x = Math.max(-30.6, Math.min(30.6, this.scene.position.x));
+        this.scene.position.z = Math.max(-30.6, Math.min(30.6, this.scene.position.z));
+        if (environment && environment.resolveCollisions) {
+          if (!this._blastTmpVel) this._blastTmpVel = new THREE.Vector3();
+          this._blastTmpVel.set(sv.x, 0, sv.z);
+          environment.resolveCollisions(this.scene.position, this._blastTmpVel, this.cfg.radius, this.scene.position.y, null, true);
+          sv.x = this._blastTmpVel.x; sv.z = this._blastTmpVel.z;
+        }
+        const decay = Math.exp(-3.2 * dt);
+        sv.x *= decay; sv.z *= decay;
+      }
       this.stateT -= dt;
       if (this.stateT <= 0) {
+        this._blastStaggerVel = null;
         this.state = 'chase';
         this.playClip(this.chaseClip(), 0.25);
       }
