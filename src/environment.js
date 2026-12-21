@@ -1371,6 +1371,41 @@ class CityEnvironment {
     });
     const hazardMat = new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.8, metalness: 0.2 });
     const charredMat = new THREE.MeshStandardMaterial({ color: 0x17110e, roughness: 1, metalness: 0.15 });
+    // v3.90 Zakariya: blast ke baad ekdum kaala perfect circle NAHI —
+    // jala hua gehra nishan, phate kinare, beech ghana aur bahar halka
+    // phailta hua, jaise asal zameen jalti hai. Ek shared texture.
+    const scorchTex = makeTex(256, 256, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      const cx = w / 2, cy = h / 2;
+      for (let i = 0; i < 260; i++) {
+        const a = rnd() * Math.PI * 2;
+        const rad = Math.pow(rnd(), 1.6) * w * 0.46; // beech ghana
+        const x = cx + Math.cos(a) * rad * rr(0.75, 1.15);
+        const y = cy + Math.sin(a) * rad * rr(0.7, 1.05);
+        const r = rr(9, 34) * (1 - rad / (w * 0.62));
+        if (r <= 1) continue;
+        const dark = rnd() < 0.72;
+        g.fillStyle = dark ? 'rgb(16,12,9)' : 'rgb(46,32,20)';
+        g.globalAlpha = rr(0.20, 0.52) * (1 - rad / (w * 0.58));
+        g.beginPath();
+        g.ellipse(x, y, r * rr(0.8, 1.5), r * rr(0.55, 1), rnd() * 3, 0, Math.PI * 2);
+        g.fill();
+      }
+      // phate hue kinare ki lakeerein bahar ki taraf
+      for (let i = 0; i < 46; i++) {
+        const a = rnd() * Math.PI * 2;
+        const r0 = w * rr(0.16, 0.30), r1 = r0 + w * rr(0.08, 0.24);
+        g.strokeStyle = 'rgba(20,14,10,1)';
+        g.globalAlpha = rr(0.10, 0.30);
+        g.lineWidth = rr(2, 7);
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.9);
+        g.lineTo(cx + Math.cos(a + rr(-0.15, 0.15)) * r1, cy + Math.sin(a) * r1 * 0.9);
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+    });
+    const blastScorchMat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, opacity: 1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const makeExplosiveDrum = (x, z, id) => {
       const grp = new THREE.Group();
       grp.position.set(x, 0, z);
@@ -1412,9 +1447,9 @@ class CityEnvironment {
       remains.traverse((o) => { if (o.isMesh) o.userData.noShoot = true; });
       remains.visible = false;
       this.scene.add(remains);
-      const scorch = new THREE.Mesh(new THREE.CircleGeometry(2.35, 26),
-        new THREE.MeshBasicMaterial({ color: 0x050505, transparent: true, opacity: 0.58, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-      scorch.rotation.x = -Math.PI / 2; scorch.position.set(x, 0.038, z);
+      const scorch = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.0), blastScorchMat);
+      scorch.rotation.x = -Math.PI / 2; scorch.rotation.z = rnd() * Math.PI * 2;
+      scorch.position.set(x, 0.038, z);
       scorch.renderOrder = 1; scorch.userData.noShoot = true; scorch.visible = false;
       this.scene.add(scorch);
       const obstacle = { x, z, width: 0.98, depth: 0.98, height: H, rotY: 0, isVaultable: true, disabled: false };
@@ -1430,6 +1465,7 @@ class CityEnvironment {
     makeExplosiveDrum(-24, 10.5, 2);
     makeExplosiveDrum(24, -10.5, 3);
     makeExplosiveDrum(3.5, -18.5, 4); // barrier ki seedh se hata ke, dikhe aur goli lage
+    this._buildBlastPool(); // v3.90 blast effect pehle se bana rakho (lag fix)
 
     // ---- embers (chingariyaan) ek hi Points me ----
     if (emberOrigins.length) {
@@ -1489,11 +1525,11 @@ class CityEnvironment {
     this.scene.add(rubble);
 
     // --- scorch decals on ground ---
-    const scorchMat = new THREE.MeshBasicMaterial({ color: 0x050506, transparent: true, opacity: 0.26, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); // v3.78 decal z-fight
+    const scorchMat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); // v3.90 natural jala nishan
     for (let i = 0; i < 10; i++) {
-      const r = 0.9 + Math.random() * 1.7;
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 20), scorchMat);
-      disc.rotation.x = -Math.PI / 2;
+      const r = 1.8 + Math.random() * 3.2;
+      const disc = new THREE.Mesh(new THREE.PlaneGeometry(r, r * 0.9), scorchMat);
+      disc.rotation.x = -Math.PI / 2; disc.rotation.z = Math.random() * Math.PI * 2;
       disc.position.set((Math.random() - 0.5) * 52, 0.04, (Math.random() - 0.5) * 52); disc.renderOrder = 1;
       disc.userData.noShoot = true;
       this.scene.add(disc);
@@ -1530,10 +1566,7 @@ class CityEnvironment {
   // v3.88: har wave ki shuruaat par saare laal drum wapas (Zakariya:
   // har wave drum wapas aayenge). Chal rahe purane effect saaf.
   resetExplosiveDrums() {
-    if (this._blastEffects) {
-      for (const fx of this._blastEffects) this._disposeBlastEffect(fx);
-      this._blastEffects.length = 0;
-    }
+    if (this._blastPool) for (const fx of this._blastPool) this._deactivateBlast(fx);
     for (const drum of this.explosiveDrums || []) {
       drum.active = true;
       drum.group.visible = true;
@@ -1546,117 +1579,150 @@ class CityEnvironment {
     }
   }
 
-  _spawnExplosionEffect(x, z) {
+  // v3.90 LAG FIX (Zakariya: drum hit par laptop par bhi freeze):
+  // pehle blast ke pal naya PointLight + darjanon mesh/material bante
+  // the — naya light scene ke saare shader dobara compile karata hai,
+  // wahi freeze tha. Ab 2 blast effect pehle se bane pool me rehte
+  // hain, light hamesha scene me hai (intensity 0), blast par sirf
+  // position/velocity reset hoti hai — kuch naya nahi banta. Dikhne
+  // me blast utna hi bada hai (aag/dhuaan aur bade, ginti kam).
+  _buildBlastPool() {
+    if (this._blastPool) return;
+    this._blastPool = [this._makeBlastEffect(), this._makeBlastEffect()];
+  }
+
+  _makeBlastEffect() {
     const tex = this._blastTex || {};
     const grp = new THREE.Group();
-    grp.position.set(x, 0, z);
-    // aag ka gola (fireball)
     const fireball = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex.glow, color: 0xff7a26, transparent: true, opacity: 0.98,
+      map: tex.glow, color: 0xff7a26, transparent: true, opacity: 0,
       depthWrite: false, blending: THREE.AdditiveBlending
     }));
     fireball.position.y = 1.15; fireball.scale.set(1.4, 1.25, 1); fireball.renderOrder = 9;
-    grp.add(fireball);
-    // crossed badi laptein, base zameen par pinned
+    fireball.visible = false; grp.add(fireball);
     const flames = new THREE.Group();
     if (tex.flame) {
       const fmat = new THREE.MeshBasicMaterial({
-        map: tex.flame, color: 0xff9a4d, transparent: true, opacity: 0.95, depthWrite: false,
+        map: tex.flame, color: 0xff9a4d, transparent: true, opacity: 0, depthWrite: false,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide
       });
-      const fgeo = new THREE.PlaneGeometry(3.4, 4.6);
-      fgeo.translate(0, 2.3, 0);
+      const fgeo = new THREE.PlaneGeometry(3.8, 5.2);
+      fgeo.translate(0, 2.6, 0);
       for (let i = 0; i < 4; i++) {
         const m = new THREE.Mesh(fgeo, fmat);
-        m.rotation.y = i * Math.PI / 4 + Math.random() * 0.3;
+        m.rotation.y = i * Math.PI / 4;
         m.renderOrder = 9; m.userData.noShoot = true;
         flames.add(m);
       }
-      flames.userData.mat = fmat; flames.userData.geo = fgeo;
+      flames.userData.mat = fmat;
     }
-    grp.add(flames);
-    // dhuaan ke gubbaare
+    flames.visible = false; grp.add(flames);
     const smokes = [];
     if (tex.smoke) {
-      for (let i = 0; i < 9; i++) {
+      for (let i = 0; i < 6; i++) {
         const spr = new THREE.Sprite(new THREE.SpriteMaterial({
           map: tex.smoke, transparent: true, opacity: 0, depthWrite: false
         }));
-        const a = Math.random() * Math.PI * 2, rad = Math.random() * 0.9;
-        spr.position.set(Math.cos(a) * rad, 1.1 + Math.random() * 0.8, Math.sin(a) * rad);
-        spr.renderOrder = 10;
+        spr.renderOrder = 10; spr.visible = false;
         grp.add(spr);
-        smokes.push({ spr, delay: Math.random() * 0.22, rise: 2.2 + Math.random() * 1.6,
-          driftX: (Math.random() - 0.5) * 1.4, driftZ: (Math.random() - 0.5) * 1.4,
-          size: 2.6 + Math.random() * 2.2 });
+        smokes.push({ spr, delay: 0, rise: 3, driftX: 0, driftZ: 0, size: 4 });
       }
     }
-    // chingariyaan (sparks) ek Points me
-    const N = 130;
+    const N = 80;
     const pos = new Float32Array(N * 3);
     const vel = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 3.5 + Math.random() * 8.5;
-      pos[i * 3] = 0; pos[i * 3 + 1] = 0.75; pos[i * 3 + 2] = 0;
-      vel[i * 3] = Math.cos(a) * sp;
-      vel[i * 3 + 1] = 3.2 + Math.random() * 6.5;
-      vel[i * 3 + 2] = Math.sin(a) * sp;
-    }
     const sgeo = new THREE.BufferGeometry();
     sgeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const sparks = new THREE.Points(sgeo, new THREE.PointsMaterial({
-      size: 0.11, map: tex.glow, color: 0xffb347, transparent: true, opacity: 1,
+      size: 0.15, map: tex.glow, color: 0xffb347, transparent: true, opacity: 0,
       depthWrite: false, blending: THREE.AdditiveBlending
     }));
-    sparks.frustumCulled = false; sparks.renderOrder = 10;
+    sparks.frustumCulled = false; sparks.renderOrder = 10; sparks.visible = false;
     grp.add(sparks);
-    // zameen par shockwave ring
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 40),
-      new THREE.MeshBasicMaterial({ color: 0xff8a3c, transparent: true, opacity: 0.75,
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 36),
+      new THREE.MeshBasicMaterial({ color: 0xff8a3c, transparent: true, opacity: 0,
         depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
         polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; ring.renderOrder = 8;
-    ring.userData.noShoot = true;
+    ring.userData.noShoot = true; ring.visible = false;
     grp.add(ring);
-    // udta malba
     const debris = [];
     const dmat = new THREE.MeshStandardMaterial({ color: 0x241a14, roughness: 1 });
-    for (let i = 0; i < 12; i++) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.09 + Math.random() * 0.16, 0.05 + Math.random() * 0.1, 0.09 + Math.random() * 0.16), dmat);
-      m.position.set(0, 0.8, 0); m.castShadow = true;
-      const a = Math.random() * Math.PI * 2, sp = 2.5 + Math.random() * 6;
+    const dgeo = new THREE.BoxGeometry(0.16, 0.09, 0.16);
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(dgeo, dmat);
+      m.visible = false; m.userData.noShoot = true;
       grp.add(m);
-      debris.push({ mesh: m, vx: Math.cos(a) * sp, vy: 4 + Math.random() * 5, vz: Math.sin(a) * sp,
-        rx: (Math.random() - 0.5) * 14, rz: (Math.random() - 0.5) * 14 });
+      debris.push({ mesh: m, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0 });
     }
-    const light = new THREE.PointLight(0xff7722, 7.5, 26);
+    // light hamesha scene me (intensity 0) — blast par naya light
+    // judne se shader recompile wala freeze nahi hoga
+    const light = new THREE.PointLight(0xff7722, 0, 26);
     light.position.y = 1.7;
     grp.add(light);
+    grp.traverse((o) => { o.userData.noShoot = true; });
     this.scene.add(grp);
-    this._blastEffects.push({ grp, t: 0, dur: 2.6, fireball, flames, smokes, sparks, vel, ring, debris, dmat, light });
+    return { grp, t: 99, dur: 2.6, active: false, fireball, flames, smokes, sparks, vel, ring, debris, light };
   }
 
-  _disposeBlastEffect(fx) {
-    this.scene.remove(fx.grp);
-    fx.grp.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      if (o.material) {
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const m of mats) m.dispose(); // texture shared hai, dispose nahi
-      }
-    });
+  _deactivateBlast(fx) {
+    fx.active = false; fx.t = 99;
+    fx.fireball.visible = false; fx.flames.visible = false;
+    fx.sparks.visible = false; fx.ring.visible = false;
+    for (const sm of fx.smokes) sm.spr.visible = false;
+    for (const d of fx.debris) d.mesh.visible = false;
+    fx.light.intensity = 0;
+  }
+
+  _spawnExplosionEffect(x, z) {
+    this._buildBlastPool();
+    let fx = this._blastPool.find((f) => !f.active) || this._blastPool[0];
+    fx.grp.position.set(x, 0, z);
+    fx.t = 0; fx.active = true;
+    fx.fireball.visible = true;
+    fx.fireball.position.y = 1.15; fx.fireball.scale.set(1.4, 1.25, 1);
+    fx.flames.visible = true;
+    fx.flames.rotation.y = Math.random() * Math.PI;
+    for (const sm of fx.smokes) {
+      const a = Math.random() * Math.PI * 2, rad = Math.random() * 0.9;
+      sm.spr.position.set(Math.cos(a) * rad, 1.1 + Math.random() * 0.8, Math.sin(a) * rad);
+      sm.spr.visible = true; sm.spr.material.opacity = 0;
+      sm.delay = Math.random() * 0.22; sm.rise = 2.4 + Math.random() * 1.7;
+      sm.driftX = (Math.random() - 0.5) * 1.4; sm.driftZ = (Math.random() - 0.5) * 1.4;
+      sm.size = 3.4 + Math.random() * 2.6; // kam gubbaare, bade size — dhuaan utna hi
+    }
+    const arr = fx.sparks.geometry.attributes.position.array;
+    for (let j = 0; j < arr.length; j += 3) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 3.5 + Math.random() * 8.5;
+      arr[j] = 0; arr[j + 1] = 0.75; arr[j + 2] = 0;
+      fx.vel[j] = Math.cos(a) * sp;
+      fx.vel[j + 1] = 3.2 + Math.random() * 6.5;
+      fx.vel[j + 2] = Math.sin(a) * sp;
+    }
+    fx.sparks.geometry.attributes.position.needsUpdate = true;
+    fx.sparks.visible = true; fx.sparks.material.opacity = 1;
+    fx.ring.visible = true;
+    for (const d of fx.debris) {
+      const a = Math.random() * Math.PI * 2, sp = 2.5 + Math.random() * 6;
+      d.mesh.position.set(0, 0.8, 0);
+      d.mesh.scale.setScalar(0.7 + Math.random() * 1.1);
+      d.mesh.visible = true;
+      d.vx = Math.cos(a) * sp; d.vy = 4 + Math.random() * 5; d.vz = Math.sin(a) * sp;
+      d.rx = (Math.random() - 0.5) * 14; d.rz = (Math.random() - 0.5) * 14;
+    }
+    fx.light.intensity = 7.5;
   }
 
   _updateExplosionEffects(delta) {
-    if (!this._blastEffects || !this._blastEffects.length) return;
-    for (let i = this._blastEffects.length - 1; i >= 0; i--) {
-      const fx = this._blastEffects[i];
+    if (!this._blastPool) return;
+    for (const fx of this._blastPool) {
+      if (!fx.active) continue;
       fx.t += delta;
       const t = fx.t;
       // fireball: tez phail ke bujhta hai
       const fb = Math.min(1, t / 0.55);
-      const fbs = 1.4 + fb * 6.4;
+      const fbs = 1.4 + fb * 7.4;
       fx.fireball.scale.set(fbs, fbs * 0.88, 1);
       fx.fireball.position.y = 1.15 + t * 1.5;
       fx.fireball.material.opacity = 0.98 * Math.max(0, 1 - t / 0.6);
@@ -1701,10 +1767,7 @@ class CityEnvironment {
         d.mesh.rotation.z += d.rz * delta;
       }
       fx.light.intensity = 7.5 * Math.max(0, 1 - t / 0.85);
-      if (t >= fx.dur) {
-        this._disposeBlastEffect(fx);
-        this._blastEffects.splice(i, 1);
-      }
+      if (t >= fx.dur) this._deactivateBlast(fx);
     }
   }
 

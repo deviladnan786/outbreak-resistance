@@ -73,6 +73,9 @@ class SoundEngine {
     this.ctx = new AudioContext();
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.setValueAtTime(0.35, this.ctx.currentTime);
+    // v3.90: blast awaaz ka buffer loading ke time hi bana lo,
+    // blast ke pal loop na chale (freeze fix)
+    setTimeout(() => { try { this._makeExplosionBuffer(); } catch (e) {} }, 50);
     // v3.43: limiter so many simultaneous zombie voices don't clip.
     const comp = this.ctx.createDynamicsCompressor();
     comp.threshold.setValueAtTime(-18, this.ctx.currentTime);
@@ -609,6 +612,26 @@ class SoundEngine {
     noise.start(t0);
   }
 
+  // v3.90: blast noise buffer ek baar (loading me prewarm hota hai)
+  _makeExplosionBuffer() {
+    if (this._explosionBuffer) return this._explosionBuffer;
+    const dur = 1.5;
+    const buffer = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < data.length; i++) {
+      const t = i / this.ctx.sampleRate;
+      const white = Math.random() * 2 - 1;
+      lp += 0.22 * (white - lp);
+      let v = white * Math.exp(-t * 26) * 0.9;
+      v += lp * Math.exp(-t * 3.4) * 1.5;
+      if (t > 0.25 && Math.random() < 0.01) v += (Math.random() * 2 - 1) * 0.35 * Math.exp(-(t - 0.25) * 2.4);
+      data[i] = Math.max(-1, Math.min(1, v));
+    }
+    this._explosionBuffer = buffer;
+    return buffer;
+  }
+
   // v3.88 laal drum blast — apni banayi synthesized awaaz (licence-clean,
   // koi file/download nahi): pehle tez crack, phir gehra boom + garajti
   // hui noise jo dheere bujhti hai. intensity doori se (paas = zor).
@@ -626,22 +649,10 @@ class SoundEngine {
     og.gain.exponentialRampToValueAtTime(0.001, t0 + 1.05);
     osc.connect(og); og.connect(this.masterGain);
     osc.start(t0); osc.stop(t0 + 1.1);
-    // crack + aag ki garaj (noise, lowpass sweep)
+    // crack + aag ki garaj — buffer cache se (v3.90 freeze fix)
     const dur = 1.5;
-    const buffer = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let lp = 0;
-    for (let i = 0; i < data.length; i++) {
-      const t = i / this.ctx.sampleRate;
-      const white = Math.random() * 2 - 1;
-      lp += 0.22 * (white - lp); // naram garaj
-      let v = white * Math.exp(-t * 26) * 0.9;          // pehla crack
-      v += lp * Math.exp(-t * 3.4) * 1.5;               // boom ki garaj
-      if (t > 0.25 && Math.random() < 0.01) v += (Math.random() * 2 - 1) * 0.35 * Math.exp(-(t - 0.25) * 2.4); // malba
-      data[i] = Math.max(-1, Math.min(1, v));
-    }
     const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
+    noise.buffer = this._makeExplosionBuffer();
     const filt = this.ctx.createBiquadFilter();
     filt.type = 'lowpass';
     filt.frequency.setValueAtTime(5200, t0);

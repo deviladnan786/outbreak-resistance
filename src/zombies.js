@@ -1231,11 +1231,11 @@ class Zombie {
     else { const a = Math.random() * Math.PI * 2; dirX = Math.cos(a); dirZ = Math.sin(a); }
     let dmg, hSpeed, vSpeed, burn;
     if (dist <= 3.2) {
-      dmg = isBoss ? 160 : 9999; hSpeed = 9.5; vSpeed = 7.6; burn = 2.4;
+      dmg = isBoss ? 160 : 9999; hSpeed = 13.5; vSpeed = 10.5; burn = 2.4; // v3.90 aur door + aur upar
     } else if (dist <= 6) {
-      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); hSpeed = 7.4; vSpeed = 6.2; burn = 1.6;
+      dmg = isBoss ? 130 : Math.ceil(this.maxHp * 0.5); hSpeed = 10.5; vSpeed = 8.6; burn = 1.6;
     } else {
-      dmg = isBoss ? 45 : 10; hSpeed = 4.6; vSpeed = 3.1; burn = 0.7;
+      dmg = isBoss ? 45 : 10; hSpeed = 6.4; vSpeed = 4.4; burn = 0.7;
     }
     if (isBoss) dmg = Math.min(dmg, Math.max(0, this.hp - 1)); // boss blast se nahi marega
     this.hp -= dmg;
@@ -1274,6 +1274,16 @@ class Zombie {
     this._blastSpin = (Math.random() < 0.5 ? -1 : 1) * (3.2 + Math.random() * 2.4);
     this._blastDir = { x: dirX, z: dirZ };
     this.scene.rotation.y = Math.atan2(dirX, dirZ);
+    if (this._blastLethal) {
+      // v3.90 Zakariya: bilkul paas wala UDTE HI mar jaye — par udta/
+      // jalta/girta pura dikhe laash jaise, uthe nahi. Kill abhi gin
+      // lo, health bar gayab, death awaaz abhi; girne par sirf leta
+      // hua death pose chalega (dobara kill nahi ginega).
+      this._blastKillCounted = true;
+      if (this._hpSprite) this._hpSprite.visible = false;
+      if (window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath(this.typeKey, this);
+      if (this.manager && this.manager.onZombieKilled) this.manager.onZombieKilled(this);
+    }
     this.playClip(this.cfg.hit, 0.05); // apni hi hit clip, hawa me tadapta
     this._startBurnFx(burn);
     return true;
@@ -1304,13 +1314,14 @@ class Zombie {
       Zombie._burnTex = new THREE.CanvasTexture(c);
     }
     this._burnSprites = [];
+    this._burnMat = new THREE.SpriteMaterial({
+      map: Zombie._burnTex, transparent: true, opacity: 0.92,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
     const invS = this._invScale || 1;
     const spots = this.crawling ? [[0, 0.45, 0, 1.15]] : [[0, 0.85, 0, 1.5], [0.16, 1.45, 0.08, 1.05], [-0.18, 0.35, -0.06, 0.95]];
     for (const [x, y, z, sc] of spots) {
-      const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: Zombie._burnTex, transparent: true, opacity: 0.92,
-        depthWrite: false, blending: THREE.AdditiveBlending
-      }));
+      const spr = new THREE.Sprite(this._burnMat);
       spr.position.set(x * invS, y * invS, z * invS);
       spr.scale.set(sc * invS, sc * 1.45 * invS, 1);
       spr.renderOrder = 9;
@@ -1326,13 +1337,14 @@ class Zombie {
     const invS = this._invScale || 1;
     const flick = 0.88 + Math.sin(performance.now() * 0.03 + this.scene.position.x) * 0.14;
     const fade = Math.max(0, Math.min(1, this._burnT / 0.45));
+    if (this._burnMat) this._burnMat.opacity = 0.92 * fade;
     for (const spr of this._burnSprites) {
-      spr.material.opacity = 0.92 * fade;
       const bs = spr.userData.baseScale * flick;
       spr.scale.set(bs * invS, bs * 1.45 * invS, 1);
     }
     if (this._burnT <= 0 && this.state !== 'blast') {
-      for (const spr of this._burnSprites) { this.scene.remove(spr); spr.material.dispose(); }
+      for (const spr of this._burnSprites) this.scene.remove(spr);
+      if (this._burnMat) { this._burnMat.dispose(); this._burnMat = null; }
       this._burnSprites = null;
     }
   }
@@ -1366,11 +1378,24 @@ class Zombie {
       this.scene.rotation.x = 0; this.scene.rotation.z = 0;
       this._blastVel = null;
       if (this._blastLethal || this.hp <= 0) {
-        // jalta hua gira aur wahin mar gaya
+        // jalta hua gira — laash zameen par leti rahegi, uthegi nahi
         this._blastDeath = true;
-        this.state = 'chase'; // takeDamage death branch state set karega
-        this.hp = Math.min(this.hp, 1);
-        this.takeDamage(9999, false, 0, this.scene.position.y + 1.2);
+        if (this._blastKillCounted) {
+          // v3.90 kill udte hi gin liya tha; ab sirf leta death pose
+          this.state = 'dying';
+          if (this._hpSprite) this._hpSprite.visible = false;
+          const isW = this.typeKey === 'walker';
+          const clip = isW ? 'dying_lying_revenant' : 'dying_lying';
+          if (this.actions[clip]) {
+            const d = this.actions[clip].getClip();
+            this.deathT = Math.min((d ? d.duration : 1.4) + 0.8, 4.0);
+            this.playOnce(clip, 0.08);
+          } else { this.deathT = 1.8; }
+        } else {
+          this.state = 'chase'; // takeDamage death branch state set karega
+          this.hp = Math.min(this.hp, 1);
+          this.takeDamage(9999, false, 0, this.scene.position.y + 1.2);
+        }
       } else if (this.crawling) {
         this.state = 'chase';
         this.playClip(this.cfg.crawl, 0.12); // crawler gira bhi to crawler hi
@@ -2356,7 +2381,7 @@ class ZombieManager {
     // death animation khatm hone tak true rehta hai, isliye aakhri
     // kill par LEFT 1 (do ek saath mare to 2) atka dikhta tha.
     // Dying zombie mara hua hai — LEFT me nahi ginega.
-    const left = this.zombies.filter((z) => z.alive && z.state !== 'dying').length + this.toSpawn.length;
+    const left = this.zombies.filter((z) => z.alive && z.state !== 'dying' && !z._blastLethal).length + this.toSpawn.length; // v3.90 udti laash LEFT me nahi
     const wave = Math.max(1, this.wave);
     // Icon-chip HUD (v3.8): separate number spans; fall back to the legacy
     // single text if the chips are missing.
@@ -2420,7 +2445,7 @@ class ZombieManager {
     // v3.86: lagatar gate se aayen (0.55s gap), par ek saath cap 9
     // zinda zombie — phone smooth rahe. Cap full ho to queue rukti
     // hai, jaise marte jayenge naye nikalte jayenge.
-    const aliveNow = this.zombies.reduce((a, z) => a + ((z.alive && z.state !== 'dying') ? 1 : 0), 0);
+    const aliveNow = this.zombies.reduce((a, z) => a + ((z.alive && z.state !== 'dying' && !z._blastLethal) ? 1 : 0), 0);
     if (this.loaded && this.toSpawn.length > 0 && aliveNow < 9) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
