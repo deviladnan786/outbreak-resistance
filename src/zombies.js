@@ -403,7 +403,11 @@ const ZOMBIE_TYPES = {
     file: 'assets/zombies/fbx/revenant.fbx',
     speed: 0.52, hp: 70, dmg: 10, range: 1.5, radius: 0.45, xp: 10, legHp: 120,
     // v3.97 running natural 1.49, speedWave2 rate ~1.24
-    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 3.05, // v4.02 rate ~0.78, slow-mo nahi attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
+    // v4.03: comment ne attack/attackAlt/hit/death/crawl naam kha liye
+    // the (sab // ke baad tha) — walker khada bite karta, pair marne par
+    // rengta nahi, attack animation dikhti nahi par HP/red aa jata tha.
+    chase: 'walk_revenant', chaseWave2: 'running_revenant', speedWave2: 3.05,
+    attack: 'attack_revenant', attackAlt: 'zombie_punching_revenant', hit: 'hit_revenant', death: 'death_revenant', crawl: 'crawl_revenant',
     attackWindup: 0.95, attackDur: 1.3, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   prisoner: { // the ONE-HAND zombie (right hand is a stump, no fingers)
@@ -421,7 +425,9 @@ const ZOMBIE_TYPES = {
     file: 'assets/zombies/fbx/zombiegirl.fbx',
     speed: 0.72, hp: 60, dmg: 8, range: 1.4, radius: 0.4, xp: 10, legHp: 100,
     crawlSpeed: 0.24,
-    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 2.95, // v4.02 rate ~0.76 attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
+    // v4.03: walker jaisa hi comment-bug — attack/crawl naam dab gaye the
+    chase: 'walk_zombie', chaseWave2: 'running', speedWave2: 2.95,
+    attack: 'attack', attackAlt: 'zombie_punching', hit: 'hit_shambler', death: 'death_shambler', crawl: 'crawl',
     attackWindup: 0.95, attackDur: 1.3, attackAltWindup: 0.74, attackAltDur: 1.19
   },
   // --- fast (sprinter role) ---
@@ -708,6 +714,11 @@ class Zombie {
     // girne ke liye phir 70% HP jama karna hoga (har goli par nahi girega).
     this.nextUpperFallAt = 34;
     this.nextGroinFallAt = 34;
+    // v4.03 Zakariya: shoulder fir pet dono zone animation baar-baar
+    // play ho rahi thi, zombie player par attack hi nahi kar pata tha.
+    // Dono me jo pehle play ho wahi EK baar — uske baad koi zone
+    // animation nahi, zombie seedha attack/chase karega.
+    this._zoneFallDone = false;
     this._hitAlt = 0; // alternates hit_reaction / cfg.hit so hits vary
     // v3.23 — HP-GATED FLINCH: the normal body-hit reaction only plays
     // when HP crosses 75%/50%/25% of max — otherwise the zombie takes
@@ -937,7 +948,13 @@ class Zombie {
 
   // Current chase clip + speed: crawl clip at 40% speed once crippled.
   chaseClip() {
-    if (this.crawling) return this.cfg.crawl;
+    if (this.crawling) {
+      // v4.03: crawl clip action na ho to bite clip (leta pose) — khada
+      // zombie rengne ki jagah khada bite karta na dikhe
+      if (this.actions[this.cfg.crawl]) return this.cfg.crawl;
+      const bite = this.typeKey === 'walker' ? 'zombie_biting_revenant' : 'zombie_biting';
+      return this.actions[bite] ? bite : this.cfg.crawl;
+    }
     // v3.95 wave2+ aam zombie haath aage daudte (walker apni retargeted)
     if (this.wave >= 2 && this.cfg.chaseWave2 && this.actions[this.cfg.chaseWave2]) return this.cfg.chaseWave2;
     return this.cfg.chase;
@@ -1127,9 +1144,14 @@ class Zombie {
     // baaki zombie_biting; na mile to crawl clip (shared clip walker ko
     // collapse karta hai, isliye walker kabhi zombie_biting nahi lega).
     const biteClip = this.typeKey === 'walker' ? 'zombie_biting_revenant' : 'zombie_biting';
-    const clipName = this.crawling
+    let clipName = this.crawling
       ? (this.actions[biteClip] ? biteClip : this.cfg.crawl)
       : atkClip;
+    // v4.03 Zakariya: attack animation dikhe bina HP/red aa raha tha.
+    // Clip action na mile to chase clip dikhao aur damage bilkul nahi —
+    // HP/red sirf tab jab attack animation asal me screen par chal rahi ho.
+    this._attackClipVisible = !!this.actions[clipName];
+    if (!this._attackClipVisible) clipName = this.chaseClip();
     const act = this.actions[clipName];
     if (act && this.activeAction === act) {
       act.reset().setLoop(THREE.LoopRepeat);
@@ -1200,6 +1222,8 @@ class Zombie {
   // the update() loop resolves. The boss (skeleton) kip-ups instead of
   // just standing up (see the 'zonefall'/'kipup' branches in update()).
   startZoneFall(kind) {
+    // v4.03: zone animation zindagi me sirf ek baar (jo pehle aaye)
+    if (this._zoneFallDone) return false;
     if (this.state === 'dying' || this.state === 'zonefall' || this.state === 'kipup' || this.state === 'stumble' || this.crawling) return false;
     // v3.21: the walker uses his own retargeted fall clips — never a
     // shared clip (it collapses him). After the fall he resumes his
@@ -1211,6 +1235,7 @@ class Zombie {
     const act = this.actions[clipName];
     if (!act) return false; // clip missing: fall back to a plain hit reaction
     this.state = 'zonefall';
+    this._zoneFallDone = true;
     this._zoneFallKind = kind;
     this._kipUpDone = false;
     const clip = act.getClip();
@@ -2060,7 +2085,7 @@ class Zombie {
         const tz = (player.position.z - this.scene.position.z) / Math.max(d, 0.001);
         const facing = fx * tx + fz * tz; // 1 = dead ahead, 0 = side, -1 = behind
         const hitRange = this.crawling ? 1.2 : this.cfg.range + 0.2; // bite sirf pair touch par
-        if (d <= hitRange && facing > 0.3) {
+        if (this._attackClipVisible !== false && d <= hitRange && facing > 0.3) {
           this.manager.damagePlayer(this.cfg.dmg);
         }
       }
