@@ -21,9 +21,11 @@
  * height (~0.9m) damages the legs as well as the body. legDamagePct is the
  * % of legHp lost. Thresholds depend on the WAVE the zombie spawned in —
  * later waves are tougher and keep standing longer:
- *   Wave 1: 30% leg damage -> stumble, then CRAWL (permanent)
- *   Wave 2: 30% -> stumble then stand back up; 60% -> stumble, then CRAWL
- *   Wave 3+: 30%/60% -> stumble then stand back up; 90% -> stumble, then CRAWL
+ *   Wave 1: 45% leg damage -> stumble; 80% -> stumble, then CRAWL
+ *   Wave 2: 50% -> stumble then stand back up; 85% -> stumble, then CRAWL
+ *   Wave 3+: 55% -> stumble then stand back up; 95% -> stumble, then CRAWL
+ * One leg bullet is only 34 leg damage (at most 37.8% of any legHp pool),
+ * so it can never stumble or cripple a zombie by itself (v4.04).
  * Crawling zombies are slower (40% speed) and lower (shorter hitbox) but
  * still chase and attack — leg shots slow the horde, they don't delete it.
  * Leg shots do only 25% BODY damage (see player.js) but FULL leg damage.
@@ -659,22 +661,25 @@ function waveComp(n) {
 }
 
 // Leg-damage thresholds per wave: returns 'crawl', 'stumble' or null.
+// v4.04 Zakariya: pair par EK goli se zombie let-ke crawl karne lagta tha.
+// Ek leg goli = 34 leg damage; sabse chhota legHp pool sprinter ka 90 hai,
+// yani ek goli zyada-se-zyada 37.8% pair HP kam karti hai. Isliye stumble
+// aur crawl dono thresholds isse upar rakhe hain — pair HP kai goliyon se
+// jama hokar kam hoga tabhi ladkhadana/rengna hoga, ek goli par kabhi nahi.
 function legThresholdResult(wave, pct) {
   if (wave <= 1) {
-    // One clean leg shot = 34/120 = 28.3% — the threshold sits just under
-    // that so a single leg hit visibly drops the zombie to a crawl.
-    if (pct >= 25) return 'crawl';
+    if (pct >= 80) return 'crawl';
+    if (pct >= 45) return 'stumble';
     return null;
   }
   if (wave === 2) {
-    if (pct >= 60) return 'crawl';
-    if (pct >= 30) return 'stumble';
+    if (pct >= 85) return 'crawl';
+    if (pct >= 50) return 'stumble';
     return null;
   }
   // wave 3+
-  if (pct >= 90) return 'crawl';
-  if (pct >= 60) return 'stumble';
-  if (pct >= 30) return 'stumble';
+  if (pct >= 95) return 'crawl';
+  if (pct >= 55) return 'stumble';
   return null;
 }
 
@@ -1210,7 +1215,14 @@ class Zombie {
   // A stumble: brief knock-down, then either stand back up (recover) or
   // drop into crawl (when the crawl threshold was crossed).
   startStumble(toCrawl) {
-    if (this.state === 'dying' || this.state === 'stumble' || this.crawling) return;
+    if (this.state === 'dying' || this.crawling) return;
+    if (this.state === 'stumble') {
+      // v4.04: ladkhadate hue aur pair goliyan lagkar crawl threshold
+      // paar ho jaye to wahi stumble crawl me badal jayega — jama hua
+      // pair damage bekaar nahi jayega aur extra goli nahi lagegi.
+      if (toCrawl) this._stumbleToCrawl = true;
+      return;
+    }
     this.state = 'stumble';
     this.stateT = 0.6;
     this._stumbleToCrawl = !!toCrawl;
