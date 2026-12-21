@@ -59,6 +59,19 @@
 // re-invocation is busted.
 let _loadBustSeq = 0;
 const _loadFailedUrls = new Set();
+// v3.92 ASSET VERSION (Zakariya OK caching): Vercel par assets/ ki files
+// browser me lambe samay ke liye save hoti hain (vercel.json immutable),
+// taaki refresh par dobara download na hon. Isiliye har asset URL ke
+// saath ye version judta hai — jab koi model/animation/awaaz file
+// badle, SIRF ye number badhao, browser purani save file chhod ke nayi
+// download kar lega. Code version (?v=3.92 index.html me) alag hai;
+// use badalne se assets dobara download nahi hote.
+const _ASSET_V = '1';
+function _assetUrl(url) {
+  if (typeof url !== 'string' || url.indexOf('assets/') === -1) return url;
+  if (/[?&]v=/.test(url)) return url;
+  return url + (url.indexOf('?') === -1 ? '?' : '&') + 'v=' + _ASSET_V;
+}
 // v3.57 SLOW-NETWORK LOADING: stall-based timeout (progress resets the
 // timer — a 500KB file on 100kbps legitimately takes ~40s and must NOT
 // be killed at 15s), max 4 concurrent downloads (slow links choke on
@@ -129,6 +142,7 @@ function _enqueueLoad(priority, url, run) {
 // Shared queued fetch (audio/music bhi isi queue se — v3.65). Retry
 // exponential backoff + jitter, slot backoff me free.
 window.__queuedFetch = function (url, priority) {
+  url = _assetUrl(url);
   return new Promise((resolve, reject) => {
     let attempt = 0;
     const tryOnce = (done) => {
@@ -241,6 +255,7 @@ function _pumpLoadQueue() {
   }
 }
 function loadWithTimeout(loader, url, onLoad, onError, opts) {
+  url = _assetUrl(url);
   const stallMs = Math.max((opts && opts.timeoutMs) || 15000, 30000);
   const maxAttempts = (opts && opts.retries != null) ? opts.retries + 1 : 3;
   const priority = (opts && opts.priority != null) ? opts.priority : 1;
