@@ -1550,8 +1550,16 @@ class PlayerOperator {
     if (!action) return;
     this._hitReactClip = clipName;
     const clip = action.getClip();
-    this._hitReactT = clip ? clip.duration : 0.5;
-    this.fadeToAction(clipName, 0.08);
+    // v4.00 Zakariya: hit par haath/gun achanak peeche glitch hota tha.
+    // Poora lamba clip + clamp end-pose (baanh peeche) atak jata tha,
+    // aur dobara hit par wahi frozen pose rehta tha. Ab chhota hissa,
+    // naram fade, aur repeat hit par clip restart.
+    this._hitReactT = clip ? Math.min(clip.duration, 0.6) : 0.5;
+    if (this.activeAction === action) {
+      action.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.14).play();
+    } else {
+      this.fadeToAction(clipName, 0.14);
+    }
   }
 
   updateSurvivorKinematics(delta, isMoving, input, aimPitch) {
@@ -1830,7 +1838,7 @@ class PlayerOperator {
         // runs, so a stunt in progress delays the reaction instead of
         // eating it. When the timer ends, locomotion resumes below.
         this._hitReactT -= delta;
-        this.fadeToAction(this._hitReactClip || 'hitReaction', 0.08);
+        this.fadeToAction(this._hitReactClip || 'hitReaction', 0.14);
       } else if ((this.isPunching && this._punchUseMocap) || (this.isKicking && this._kickUseMocap)) {
         // v3.29: a mocap strike clip owns the whole body — hold it.
         // Locomotion resumes when the strike timer ends (isPunching /
@@ -3416,7 +3424,10 @@ class PlayerOperator {
     // decays to 0 so the model never stays tilted.
     if (this.hitFlinchT > 0) {
       this.hitFlinchT -= delta;
-      this.mesh.rotation.x = -0.18 * Math.max(0, this.hitFlinchT / 0.25);
+      // v4.00: pehle pehle hi frame me poora -0.18 lean aa jata tha
+      // (gun achanak peeche jhatka) — ab sin envelope, naram aana-jaana.
+      const fp = 1 - Math.max(0, this.hitFlinchT / 0.25);
+      this.mesh.rotation.x = -0.12 * Math.sin(Math.PI * Math.min(1, fp));
       if (this.hitFlinchT <= 0) this.mesh.rotation.x = 0;
     }
     // (Blob shadow decal removed — the moonlight shadow map is the shadow now.)
@@ -3940,11 +3951,11 @@ class PlayerOperator {
             const center = new THREE.Vector3(z.scene.position.x, z.scene.position.y + 1.1, z.scene.position.z);
             const toC = center.clone().sub(ray.origin);
             const along = toC.dot(ray.direction);
-            if (along < 2 || along > 30) continue;
+            if (along < 1 || along > 30) continue;
             if (hits.length && along > hits[0].distance + 0.5) continue;
             const closest = ray.origin.clone().addScaledVector(ray.direction, along);
             const miss = closest.distanceTo(center);
-            if (miss > z.cfg.radius && miss < z.cfg.radius + 0.22) {
+            if (miss > z.cfg.radius && miss < z.cfg.radius + 0.55) {
               const sideVec = closest.clone().sub(center);
               const side = Math.sign(ray.direction.x * sideVec.z - ray.direction.z * sideVec.x) || 1;
               if (z.onBulletNearMiss) z.onBulletNearMiss(side);
