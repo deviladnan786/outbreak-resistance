@@ -55,3 +55,16 @@ domain, commercial use, no attribution required):
 - player_death.mp3 — "Voice_AdultMale_DeathScream_07.wav" by MrFossy
   https://freesound.org/people/MrFossy/sounds/547186/ — CC0
   (marne par ek baar, bina shabd wali groan)
+
+v3.91 — burning zombie screams (Zakariya ear picks), Freesound CC0
+(public domain, commercial use, no attribution required). Edited:
+silence trim + loudness match, no pitch change, no echo.
+- zombie_burning_scream1.mp3 — "Zombie Pain 1.wav" by tonsil5
+  https://freesound.org/people/tonsil5/sounds/555424/ — CC0
+  (aam zombie, lambi cheekh — cheekh4 ke saath baari-baari)
+- zombie_burning_scream4.mp3 — "Zombie Pain 6.wav" by tonsil5
+  https://freesound.org/people/tonsil5/sounds/555425/ — CC0
+  (aam zombie, chhoti cheekh)
+- zombie_boss_burning_scream5.mp3 — "Zombie Pain 4.wav" by tonsil5
+  https://freesound.org/people/tonsil5/sounds/555421/ — CC0
+  (boss ko aag lage tab)

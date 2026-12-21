@@ -380,6 +380,7 @@ class OutbreakGame {
       if (zm && zm.allTotal) { done += zm.allLoadedCount(); total += zm.allTotal(); }
       total += 3; if (window.soundEngine && window.soundEngine.thunderSettledCount) done += window.soundEngine.thunderSettledCount(); // v3.65 thunder set
       total += 2; if (window.soundEngine && window.soundEngine.playerVoiceSettledCount) done += window.soundEngine.playerVoiceSettledCount(); // v3.67 player voice set
+      total += 3; if (window.soundEngine && window.soundEngine.burningScreamSettledCount) done += window.soundEngine.burningScreamSettledCount(); // v3.91 jalti cheekh set
       let p = 0.02 + 0.96 * (total ? done / total : 0);
       if (window.__parseStats && window.__parseStats.queued > 0) p = Math.min(p, 0.97);
       return Math.min(p, 0.99);
@@ -396,6 +397,7 @@ class OutbreakGame {
         zm && zm.allSettled && zm.allSettled() &&
         (!window.soundEngine || !window.soundEngine.thunderSettled || window.soundEngine.thunderSettled()) &&
         (!window.soundEngine || !window.soundEngine.playerVoiceSettled || window.soundEngine.playerVoiceSettled()) &&
+        (!window.soundEngine || !window.soundEngine.burningScreamSettled || window.soundEngine.burningScreamSettled()) &&
         !(window.__parseStats && window.__parseStats.queued > 0) &&
         !(window.__loadStats && window.__loadStats.active > 0));
     };

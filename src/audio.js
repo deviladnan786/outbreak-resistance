@@ -25,6 +25,11 @@ const AUDIO_SAMPLES = {
   girlIdle2: 'assets/audio/zombie_girl_idle2.mp3',
   girlAttack: 'assets/audio/zombie_girl_attack.mp3',
   girlDeath: 'assets/audio/zombie_girl_death.mp3',
+  // v3.91 — jalte zombie ki cheekh (Zakariya ear picks, Freesound CC0):
+  // aam zombie cheekh1 lambi / cheekh4 chhoti baari-baari, boss cheekh5.
+  burnScream1: 'assets/audio/zombie_burning_scream1.mp3',
+  burnScream4: 'assets/audio/zombie_burning_scream4.mp3',
+  bossBurnScream5: 'assets/audio/zombie_boss_burning_scream5.mp3',
   punch: 'assets/audio/melee_punch.mp3',
   // v3.64 — REAL recorded thunder (Freesound CC0, see AUDIO_CREDITS):
   // distance-matched to the bolt — near kadak / mid / far goonj.
@@ -132,7 +137,7 @@ class SoundEngine {
     if (this._samplesStarted) return;
     this._samplesStarted = true;
     for (const [name, url] of Object.entries(AUDIO_SAMPLES)) {
-      const prio = (name.startsWith('thunder') || name==='hurt' || name==='playerDeath') ? 2 : 3;
+      const prio = (name.startsWith('thunder') || name==='hurt' || name==='playerDeath' || name.includes('urnScream')) ? 2 : 3; // v3.91 cheekh bhi loading set
       const get = window.__queuedFetch
         ? window.__queuedFetch(url, prio)
         : fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
@@ -158,6 +163,16 @@ class SoundEngine {
   }
   playerVoiceSettledCount() {
     return ['hurt', 'playerDeath'].filter((n) => this._samplesSettled.has(n)).length;
+  }
+  // v3.91 jalti cheekh loading set (teeno settled tabhi match —
+  // cheekh match ke beech download nahi hogi)
+  burningScreamSettled() {
+    return ['burnScream1', 'burnScream4', 'bossBurnScream5']
+      .every((n) => this._samplesSettled.has(n));
+  }
+  burningScreamSettledCount() {
+    return ['burnScream1', 'burnScream4', 'bossBurnScream5']
+      .filter((n) => this._samplesSettled.has(n)).length;
   }
   // v3.67 player hurt voice — zombie hit par, 0.8s cooldown (spam nahi)
   playHurt() {
@@ -673,6 +688,33 @@ class SoundEngine {
   playZombieDeath(typeKey, zombie) {
     if (zombie) this._stopZombieGroan(zombie);
     this.playSample(this._nextVoice(typeKey, 'death'), 0.9);
+  }
+
+  // v3.91 — aag lagne par jalti cheekh (Zakariya picks): boss ke
+  // alawa har zombie par cheekh1 (lambi) ya cheekh4 (chhoti) me se
+  // EK, baari-baari badalti hui — ek zombie, ek cheekh. Boss par
+  // cheekh5. Har cheekh apna alag one-shot source hai, ek zombie ki
+  // cheekh dusre ki cheekh/groan ko rokti nahi. Volume doori se
+  // (groan wali hi range: aam ~18m, boss ~36m). Pitch change nahi.
+  playBurningScream(typeKey, zombie) {
+    const isBoss = typeKey === 'skeleton' || typeKey === 'boss';
+    let name;
+    if (isBoss) {
+      name = 'bossBurnScream5';
+    } else {
+      const i = (this._burnScreamIdx || 0) % 2;
+      this._burnScreamIdx = i + 1;
+      name = i === 0 ? 'burnScream1' : 'burnScream4';
+    }
+    let vol = 0.95;
+    const player = window.game && window.game.player;
+    if (zombie && zombie.scene && player && player.position) {
+      const d = zombie.scene.position.distanceTo(player.position);
+      const range = isBoss ? 36 : 18;
+      vol = 0.95 * Math.max(0, Math.min(1, 1 - (d - 2) / range));
+      if (vol <= 0.02) return false; // bahut door — sunai hi nahi degi
+    }
+    return this.playSample(name, vol);
   }
 
   playFootstep(isSprint = false) {

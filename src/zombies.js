@@ -1274,18 +1274,21 @@ class Zombie {
     this._blastSpin = (Math.random() < 0.5 ? -1 : 1) * (3.2 + Math.random() * 2.4);
     this._blastDir = { x: dirX, z: dirZ };
     this.scene.rotation.y = Math.atan2(dirX, dirZ);
+    this.playClip(this.cfg.hit, 0.05); // apni hi hit clip, hawa me tadapta
+    const screamed = this._startBurnFx(burn); // v3.91 jalti cheekh usi pal
     if (this._blastLethal) {
       // v3.90 Zakariya: bilkul paas wala UDTE HI mar jaye — par udta/
       // jalta/girta pura dikhe laash jaise, uthe nahi. Kill abhi gin
-      // lo, health bar gayab, death awaaz abhi; girne par sirf leta
-      // hua death pose chalega (dobara kill nahi ginega).
+      // lo, health bar gayab; girne par sirf leta hua death pose
+      // chalega (dobara kill nahi ginega). v3.91: jalti cheekh hi
+      // us pal ki awaaz hai — death voice saath me nahi chalegi
+      // (ek zombie, ek awaaz); cheekh na chale to death voice fallback.
       this._blastKillCounted = true;
       if (this._hpSprite) this._hpSprite.visible = false;
-      if (window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath(this.typeKey, this);
+      if (!screamed && window.soundEngine && window.soundEngine.playZombieDeath) window.soundEngine.playZombieDeath(this.typeKey, this);
+      else if (window.soundEngine && window.soundEngine.stopZombieVoice) window.soundEngine.stopZombieVoice(this);
       if (this.manager && this.manager.onZombieKilled) this.manager.onZombieKilled(this);
     }
-    this.playClip(this.cfg.hit, 0.05); // apni hi hit clip, hawa me tadapta
-    this._startBurnFx(burn);
     return true;
   }
 
@@ -1293,7 +1296,13 @@ class Zombie {
   // ek baar banta hai, sab zombie share karte hain — koi download nahi)
   _startBurnFx(dur) {
     this._burnT = Math.max(this._burnT || 0, dur);
-    if (this._burnSprites) return;
+    // v3.91 aag lagte hi jalti cheekh — ek zombie, ek cheekh
+    // (aam: cheekh1/cheekh4 baari-baari, boss: cheekh5)
+    let screamed = false;
+    if (window.soundEngine && window.soundEngine.playBurningScream) {
+      screamed = !!window.soundEngine.playBurningScream(this.typeKey, this);
+    }
+    if (this._burnSprites) return screamed;
     if (!Zombie._burnTex) {
       const c = document.createElement('canvas'); c.width = 128; c.height = 192;
       const g = c.getContext('2d');
@@ -1329,6 +1338,7 @@ class Zombie {
       this.scene.add(spr);
       this._burnSprites.push(spr);
     }
+    return screamed;
   }
 
   _updateBurnFx(dt) {
