@@ -19,10 +19,10 @@
   <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
 
   <!-- Three.js CDN -->
-  <script src="src/three.r128.min.js?v=4.08"></script>
+  <script src="src/three.r128.min.js?v=4.09"></script>
   <!-- Three.js GLTFLoader & FBXLoader -->
-  <script src="src/GLTFLoader.js?v=4.08"></script>
-  <script src="src/fflate.min.js?v=4.08"></script>
+  <script src="src/GLTFLoader.js?v=4.09"></script>
+  <script src="src/fflate.min.js?v=4.09"></script>
   <script src="src/FBXLoader.js?v=leon_v8"></script>
 
   <!-- Google Fonts for Tactical UI -->
@@ -31,7 +31,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
 
   <link rel="icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=4.08">
+  <link rel="stylesheet" href="style.css?v=4.09">
 </head>
 <body>
   <!-- 3D WebGL Canvas Container -->
@@ -73,28 +73,42 @@
         <button id="menu-settings" class="menu-btn">⚙&nbsp; SETTINGS</button>
         <button id="menu-howto" class="menu-btn">?&nbsp; HOW TO PLAY</button>
       </div>
-      <!-- LOADOUT panel: M416 skin + scope select (v4.08) -->
+      <!-- LOADOUT catalog (v4.09): badi 3D gun preview + skin/scope
+           image cards, selected highlight, select par preview update -->
       <div id="menu-loadout-panel" class="menu-howto hidden">
-        <div class="menu-howto-title">M416 LOADOUT</div>
+        <div class="loadout-head">
+          <div class="menu-howto-title">M416 LOADOUT</div>
+          <div class="loadout-equipped" id="loadout-equipped">EQUIPPED</div>
+        </div>
+        <div class="loadout-preview-wrap">
+          <canvas id="loadout-preview"></canvas>
+          <div class="loadout-preview-name">
+            <span class="loadout-preview-rarity" id="loadout-preview-rarity">STANDARD</span>
+            <span class="loadout-preview-skin" id="loadout-preview-skin">Default Black</span>
+            <span class="loadout-preview-scope" id="loadout-preview-scope">Red Dot</span>
+          </div>
+          <div class="loadout-preview-hint">DRAG = GHUMAO</div>
+          <div class="loadout-preview-loading" id="loadout-preview-loading">GUN LOAD HO RAHI HAI…</div>
+        </div>
         <div class="loadout-label">GUN SKIN</div>
-        <div class="loadout-row" id="loadout-skins">
-          <button class="loadout-btn" data-skin="0">Default Black</button>
-          <button class="loadout-btn" data-skin="1">Glacier Ice</button>
-          <button class="loadout-btn" data-skin="2">Crimson Dragon</button>
-          <button class="loadout-btn" data-skin="3">Neon Cyber</button>
-          <button class="loadout-btn" data-skin="4">Royal Gold</button>
-          <button class="loadout-btn" data-skin="5">Tactical Camo</button>
+        <div class="loadout-grid skins" id="loadout-skins">
+          <button class="loadout-card" data-skin="0"><img src="assets/loadout/skin0.jpg?v=1" alt="Default Black"><span class="lc-name">Default Black</span><span class="lc-rarity r-standard">STANDARD</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-skin="1"><img src="assets/loadout/skin1.jpg?v=1" alt="Glacier Ice"><span class="lc-name">Glacier Ice</span><span class="lc-rarity r-legendary">LEGENDARY</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-skin="2"><img src="assets/loadout/skin2.jpg?v=1" alt="Crimson Dragon"><span class="lc-name">Crimson Dragon</span><span class="lc-rarity r-legendary">LEGENDARY</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-skin="3"><img src="assets/loadout/skin3.jpg?v=1" alt="Neon Cyber"><span class="lc-name">Neon Cyber</span><span class="lc-rarity r-epic">EPIC</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-skin="4"><img src="assets/loadout/skin4.jpg?v=1" alt="Royal Gold"><span class="lc-name">Royal Gold</span><span class="lc-rarity r-mythic">MYTHIC</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-skin="5"><img src="assets/loadout/skin5.jpg?v=1" alt="Tactical Camo"><span class="lc-name">Tactical Camo</span><span class="lc-rarity r-rare">RARE</span><span class="lc-check">✓</span></button>
         </div>
         <div class="loadout-label">SCOPE</div>
-        <div class="loadout-row" id="loadout-scopes">
-          <button class="loadout-btn" data-scope="none">Bina Scope</button>
-          <button class="loadout-btn" data-scope="reddot">Red Dot</button>
-          <button class="loadout-btn" data-scope="x2">2x Scope</button>
-          <button class="loadout-btn" data-scope="x4">4x Scope</button>
+        <div class="loadout-grid scopes" id="loadout-scopes">
+          <button class="loadout-card" data-scope="none"><img src="assets/loadout/scope_none.jpg?v=1" alt="Bina Scope"><span class="lc-name">Bina Scope</span><span class="lc-rarity r-standard">IRON SIGHT</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-scope="reddot"><img src="assets/loadout/scope_reddot.jpg?v=1" alt="Red Dot"><span class="lc-name">Red Dot</span><span class="lc-rarity r-rare">1x</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-scope="x2"><img src="assets/loadout/scope_x2.jpg?v=1" alt="2x Scope"><span class="lc-name">2x Scope</span><span class="lc-rarity r-epic">2x</span><span class="lc-check">✓</span></button>
+          <button class="loadout-card" data-scope="x4"><img src="assets/loadout/scope_x4.jpg?v=1" alt="4x Scope"><span class="lc-name">4x Scope</span><span class="lc-rarity r-legendary">4x</span><span class="lc-check">✓</span></button>
         </div>
         <button id="menu-loadout-close" class="menu-btn primary menu-howto-back">BACK</button>
       </div>
-      <div class="menu-foot">v4.08 · BEST ON DESKTOP — CHROME / EDGE</div>
+      <div class="menu-foot">v4.09 · BEST ON DESKTOP — CHROME / EDGE</div>
       <div id="menu-hs-tip" class="menu-hs-tip hidden">📱 iPhone fullscreen: Share &rarr; Add to Home Screen, then open from the icon</div>
       <!-- HOW TO PLAY card (hidden until the button is tapped) -->
       <div id="menu-howto-panel" class="menu-howto hidden">
@@ -179,7 +193,7 @@
         <span class="pulse-dot"></span>
         <span class="sector-title">SECTOR 04 // QUARANTINE ZONE</span>
         <span class="sector-short">SECTOR 04</span>
-        <span id="build-version" style="opacity:.65;font-size:11px;letter-spacing:1px;margin-left:8px;">v4.08</span>
+        <span id="build-version" style="opacity:.65;font-size:11px;letter-spacing:1px;margin-left:8px;">v4.09</span>
       </div>
       <div class="mission-timer-box">
         <span class="timer-label">EXTRACTION COUNTDOWN</span>
@@ -317,6 +331,8 @@
       <button class="tbtn tbtn-view" data-action="view" aria-label="View mode"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 7l1.5-3h5L16 7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span class="tbtn-tag">VIEW</span></button>
       <button class="tbtn tbtn-holster" data-action="holster" aria-label="Holster gun"><svg viewBox="0 0 24 24"><path d="M4 8h9l3 3v8a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-3H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13 8V5h4v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="tbtn-tag">HOLSTER</span></button>
       <button class="tbtn tbtn-fullscreen" data-action="fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tbtn-tag">FULL</span></button>
+      <!-- v4.09 corner pause (mobile): settings + resume + back to menu -->
+      <button class="tbtn tbtn-pause" data-action="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg><span class="tbtn-tag">PAUSE</span></button>
     </div>
   </div>
 
@@ -332,6 +348,7 @@
       </div>
       <div class="modal-footer">
         <button class="tactical-btn primary" onclick="window.game && window.game.restartMatch()">PLAY AGAIN</button>
+        <button class="tactical-btn" onclick="window.game && window.game.returnToMenu()">⌂ BACK TO MENU</button>
       </div>
     </div>
   </div>
@@ -340,7 +357,7 @@
   <div id="settings-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>TACTICAL CONFIGURATION</h2>
+        <h2 id="settings-title">TACTICAL CONFIGURATION</h2>
         <button id="close-settings-btn" class="close-btn">&times;</button>
       </div>
       <div class="modal-body">
@@ -393,17 +410,18 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button id="resume-game-btn" class="tactical-btn primary">RESUME OPERATION</button>
+        <button id="resume-game-btn" class="tactical-btn primary">▶ RESUME</button>
+        <button id="back-to-menu-btn" class="tactical-btn">⌂ BACK TO MENU</button>
       </div>
     </div>
   </div>
 
   <!-- Core Game Scripts (Cache-Busted to ensure newest Mixamo Mocap Operator loads) -->
-  <script src="src/audio.js?v=4.08"></script>
-  <script src="src/SkeletonUtils.js?v=4.08"></script>
-  <script src="src/zombies.js?v=4.08"></script>
-  <script src="src/environment.js?v=4.08"></script>
-  <script src="src/player.js?v=4.08"></script>
-  <script src="src/game.js?v=4.08"></script>
+  <script src="src/audio.js?v=4.09"></script>
+  <script src="src/SkeletonUtils.js?v=4.09"></script>
+  <script src="src/zombies.js?v=4.09"></script>
+  <script src="src/environment.js?v=4.09"></script>
+  <script src="src/player.js?v=4.09"></script>
+  <script src="src/game.js?v=4.09"></script>
 </body>
 </html>

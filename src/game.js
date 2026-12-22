@@ -144,14 +144,18 @@ class OutbreakGame {
       const backBtn = document.getElementById('menu-howto-close');
       if (backBtn) backBtn.addEventListener('click', () => howtoPanel.classList.add('hidden'));
     }
-    // v4.08 LOADOUT: M416 skin/scope select, localStorage me save hota hai
-    // (player.setGunSkin/setGunScope), gun load hone par wahi lagta hai.
+    // v4.09 LOADOUT catalog: badi 3D gun preview + skin/scope image
+    // cards. Select karte hi preview update (skin shader uniform shared
+    // hai player ke saath, scope visibility preview me alag toggle),
+    // chunna localStorage me save (player.setGunSkin/setGunScope).
     const loadoutBtn = document.getElementById('menu-loadout');
     const loadoutPanel = document.getElementById('menu-loadout-panel');
     if (loadoutBtn && loadoutPanel) {
-      loadoutBtn.addEventListener('click', () => loadoutPanel.classList.remove('hidden'));
-      const lback = document.getElementById('menu-loadout-close');
-      if (lback) lback.addEventListener('click', () => loadoutPanel.classList.add('hidden'));
+      const SKINS = [
+        ['Default Black', 'STANDARD'], ['Glacier Ice', 'LEGENDARY'],
+        ['Crimson Dragon', 'LEGENDARY'], ['Neon Cyber', 'EPIC'],
+        ['Royal Gold', 'MYTHIC'], ['Tactical Camo', 'RARE']];
+      const SCOPES = { none: 'Bina Scope', reddot: 'Red Dot', x2: '2x Scope', x4: '4x Scope' };
       const markSel = () => {
         const sk = this.player ? this.player._gunSkinId : 0;
         const sc = this.player ? this.player._gunScopeKey : 'reddot';
@@ -159,13 +163,111 @@ class OutbreakGame {
           b.classList.toggle('sel', parseInt(b.dataset.skin, 10) === sk));
         loadoutPanel.querySelectorAll('[data-scope]').forEach((b) =>
           b.classList.toggle('sel', b.dataset.scope === sc));
+        const eq = document.getElementById('loadout-equipped');
+        if (eq) eq.textContent = 'EQUIPPED: ' + SKINS[sk][0].toUpperCase() + ' + ' + SCOPES[sc].toUpperCase();
+        const pr = document.getElementById('loadout-preview-rarity');
+        const ps = document.getElementById('loadout-preview-skin');
+        const pc = document.getElementById('loadout-preview-scope');
+        if (pr) pr.textContent = SKINS[sk][1];
+        if (ps) ps.textContent = SKINS[sk][0];
+        if (pc) pc.textContent = '+ ' + SCOPES[sc];
+        if (this._loadoutScopes) {
+          for (const k in this._loadoutScopes) this._loadoutScopes[k].visible = (k === sc);
+        }
       };
+      loadoutBtn.addEventListener('click', () => {
+        loadoutPanel.classList.remove('hidden');
+        markSel();
+        this._initLoadoutPreview();
+      });
+      const lback = document.getElementById('menu-loadout-close');
+      if (lback) lback.addEventListener('click', () => loadoutPanel.classList.add('hidden'));
       loadoutPanel.querySelectorAll('[data-skin]').forEach((b) =>
         b.addEventListener('click', () => { if (this.player) this.player.setGunSkin(parseInt(b.dataset.skin, 10)); markSel(); }));
       loadoutPanel.querySelectorAll('[data-scope]').forEach((b) =>
         b.addEventListener('click', () => { if (this.player) this.player.setGunScope(b.dataset.scope); markSel(); }));
       markSel();
     }
+  }
+
+  // v4.09 LOADOUT badi preview: asli M416 model alag chhote renderer me.
+  // Skin shader player wala hi hai (shared uniform), isliye card select
+  // karte hi preview ki gun par wahi skin turant dikhti hai. Scope
+  // teeno load hote hain, selected wala visible. Render sirf panel
+  // khula ho tab — band panel par koi kharcha nahi.
+  _initLoadoutPreview() {
+    if (this._loadoutPreviewStarted) return;
+    const canvas = document.getElementById('loadout-preview');
+    if (!canvas || typeof THREE === 'undefined' || typeof THREE.GLTFLoader === 'undefined') return;
+    this._loadoutPreviewStarted = true;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(32, 2.4, 0.05, 20);
+    camera.position.set(0.18, 0.16, 1.04);
+    camera.lookAt(0, -0.02, 0);
+    scene.add(new THREE.HemisphereLight(0xdfeaff, 0x1a1410, 0.95));
+    const key = new THREE.DirectionalLight(0xffffff, 1.35);
+    key.position.set(0.8, 1.2, 1.4); scene.add(key);
+    const rim = new THREE.DirectionalLight(0x7fb4ff, 0.8);
+    rim.position.set(-1.2, 0.5, -1.0); scene.add(rim);
+    const warm = new THREE.PointLight(0xffb400, 0.25, 4);
+    warm.position.set(-0.7, -0.35, 0.8); scene.add(warm);
+    const gunGroup = new THREE.Group();
+    gunGroup.position.set(-0.05, 0.075, 0); // sculta frame centre par
+    scene.add(gunGroup);
+    this._loadoutScopes = {};
+    const loader = new THREE.GLTFLoader();
+    const loadingEl = document.getElementById('loadout-preview-loading');
+    let pending = 4;
+    const done = () => { if (--pending <= 0 && loadingEl) loadingEl.classList.add('hidden'); };
+    const load = (keyName, url, isScope) => loader.load(url, (g) => {
+      const root = g.scene;
+      if (this.player && this.player._applyGunSkinShader) this.player._applyGunSkinShader(root, isScope);
+      if (isScope) {
+        root.position.set(-0.02, 0.062, 0);
+        root.visible = (keyName === (this.player ? this.player._gunScopeKey : 'reddot'));
+        this._loadoutScopes[keyName] = root;
+      }
+      gunGroup.add(root);
+      done();
+    }, undefined, () => done());
+    load('rifle', 'assets/gun/m416.glb', false);
+    load('reddot', 'assets/gun/scope_reddot.glb', true);
+    load('x2', 'assets/gun/scope_2x.glb', true);
+    load('x4', 'assets/gun/scope_4x.glb', true);
+    // Drag se ghumao; chhodo to dheere-dheere khud ghumti rahe.
+    let yaw = -0.32, pitch = 0.06, dragging = false, px = 0, py = 0, lastDrag = 0;
+    canvas.addEventListener('pointerdown', (e) => { dragging = true; px = e.clientX; py = e.clientY; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      yaw += (e.clientX - px) * 0.008;
+      pitch = Math.max(-0.45, Math.min(0.45, pitch + (e.clientY - py) * 0.005));
+      px = e.clientX; py = e.clientY; lastDrag = performance.now();
+    });
+    const endDrag = () => { dragging = false; lastDrag = performance.now(); };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    const panel = document.getElementById('menu-loadout-panel');
+    let prevT = performance.now();
+    const tick = (t) => {
+      requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (t - prevT) / 1000); prevT = t;
+      if (!panel || panel.classList.contains('hidden')) return;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!w || !h) return;
+      if (canvas.width !== Math.round(w * renderer.getPixelRatio())) {
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h; camera.updateProjectionMatrix();
+      }
+      if (!dragging && t - lastDrag > 2500) yaw += dt * 0.35;
+      gunGroup.rotation.y = yaw;
+      gunGroup.rotation.x = pitch;
+      if (this.player && this.player._gunTimeUniform) this.player._gunTimeUniform.value = t / 1000;
+      renderer.render(scene, camera);
+    };
+    requestAnimationFrame(tick);
   }
 
   // Menu START GAME: hide the menu, show the loading screen, and start
@@ -1154,6 +1256,9 @@ class OutbreakGame {
     bindBtn('holster', () => pulseKey('KeyQ'));
     bindBtn('view', () => self.cycleCameraMode());
     bindBtn('fullscreen', () => self.toggleFullscreen());
+    // v4.09 corner pause (mobile): settings/pause panel khulta hai,
+    // wahan RESUME + BACK TO MENU dono hain.
+    bindBtn('pause', () => self.toggleSettingsModal(true));
 
     // Auto-fullscreen on the FIRST tap anywhere (a user gesture, so the
     // browser allows it). After that the fullscreen button toggles it.
@@ -1409,6 +1514,8 @@ class OutbreakGame {
 
     if (closeBtn) closeBtn.addEventListener('click', () => this.toggleSettingsModal(false));
     if (resumeBtn) resumeBtn.addEventListener('click', () => this.toggleSettingsModal(false));
+    const backMenuBtn = document.getElementById('back-to-menu-btn');
+    if (backMenuBtn) backMenuBtn.addEventListener('click', () => this.returnToMenu());
 
     if (sensSlider) {
       sensSlider.addEventListener('input', (e) => {
@@ -1484,6 +1591,14 @@ class OutbreakGame {
     this.isPaused = show ? true : (this._matchStarted ? false : true);
 
     modal.classList.toggle('hidden', !show);
+    // v4.09: match ke beech pause se khule to title PAUSED, menu se
+    // khule to settings wala title. Resume button sirf match me.
+    const title = document.getElementById('settings-title');
+    if (title) title.textContent = this._matchStarted ? '⏸ PAUSED — SETTINGS' : 'TACTICAL CONFIGURATION';
+    const resumeBtn = document.getElementById('resume-game-btn');
+    if (resumeBtn) resumeBtn.style.display = this._matchStarted ? '' : 'none';
+    const backBtn = document.getElementById('back-to-menu-btn');
+    if (backBtn) backBtn.style.display = this._matchStarted ? '' : 'none';
     // v3.25: closing settings must not unpause a portrait-paused match.
     // v3.26: re-sync the prompt too (a portrait-paused match keeps it).
     if (!show) { this._applyPortraitPause(); this._syncRotatePrompt(); }
@@ -1497,6 +1612,72 @@ class OutbreakGame {
       // Resuming re-starts the gameplay session.
       this._sdkGameplayStart();
     }
+  }
+
+  // v4.09 BACK TO MENU (pause/settings + game-over se): match band,
+  // maidan saaf, menu wapas. Dobara START dabane par loading gate
+  // (sab cache me hai, turant) -> intro -> wave 1, bilkul naya match.
+  returnToMenu() {
+    const p = this.player, zm = this.zombieManager;
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.classList.add('hidden');
+    this._sdkGameplayStop();
+    if (window.soundEngine) {
+      if (window.soundEngine.stopGameMusic) window.soundEngine.stopGameMusic();
+      if (window.soundEngine.stopAllZombieVoices) window.soundEngine.stopAllZombieVoices();
+      if (window.soundEngine.startMenuMusic) window.soundEngine.startMenuMusic();
+    }
+    if (zm) {
+      for (const z of zm.zombies) if (z.scene) zm.scene.remove(z.scene);
+      zm.zombies.length = 0;
+      zm.hitMeshes.length = 0;
+      zm.toSpawn.length = 0;
+      for (const v of zm.xpVials) zm.scene.remove(v.mesh);
+      zm.xpVials.length = 0;
+      for (const m of zm.markers) zm.scene.remove(m.mesh);
+      zm.markers.length = 0;
+      zm.kills = 0; zm.totalXP = 0; zm.level = 1; zm.wave = 0;
+      zm._parasiteIntroduced = false; zm._bossIntroduced = false;
+      zm.gameOver = false; zm.breakActive = false;
+      if (zm.updateWaveHUD) zm.updateWaveHUD();
+    }
+    if (p) {
+      p.hp = p.maxHp; p.isDead = false; p.isDying = false;
+      p._deathTriggered = false; p._deathOverlayShown = false; p._deathTimer = 0;
+      p.ammoClip = p.maxClip; p.ammoReserve = 180; p.stamina = 100;
+      p.position.set(0, 0, 0); p.velocity.set(0, 0, 0); p.velocityY = 0;
+      p.isPunching = false; p.isKicking = false; p.isRolling = false;
+      p.isShootdodging = false; p.isWallRunning = false; p.isWallBackflipping = false;
+      p.isReloading = false; p._punchSeq = null;
+      p.userWeaponPreference = 'HAND';
+      if (p.setWeaponLocation) p.setWeaponLocation('HAND');
+      if (p.mesh) { p.mesh.rotation.set(0, 0, 0); p.mesh.position.copy(p.position); }
+      if (p.updateHUD) p.updateHUD();
+    }
+    this._bossCutscene = null; this._introCutscene = null;
+    document.body.classList.remove('cutscene', 'intro');
+    const skipBtn = document.getElementById('cutscene-skip');
+    if (skipBtn) skipBtn.classList.add('hidden');
+    if (this.hideThreatBanner) this.hideThreatBanner();
+    if (this.environment && this.environment.resetBossBreach) this.environment.resetBossBreach();
+    if (this.environment && this.environment.resetExplosiveDrums) this.environment.resetExplosiveDrums();
+    this.missionSeconds = 600;
+    this.extracted = false;
+    this.input.mouseLeftHeld = false; this.input.mouseRightHeld = false;
+    this.input.joyX = 0; this.input.joyY = 0; this.input.joyActive = false;
+    const over = document.getElementById('gameover-overlay');
+    if (over) over.classList.add('hidden');
+    const loading = document.getElementById('loading-screen');
+    if (loading) loading.classList.add('hidden');
+    this._matchStarted = false;
+    this._matchLoadStarted = false;
+    this._loadingDone = false;
+    this._loadingReady = false;
+    this.isPaused = true;
+    const menu = document.getElementById('menu-screen');
+    if (menu) menu.classList.remove('gone');
+    document.body.classList.add('menu-open');
+    if (document.exitPointerLock) document.exitPointerLock();
   }
 
   async initCrazyGamesSDK() {
