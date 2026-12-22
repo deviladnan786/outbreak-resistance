@@ -1352,11 +1352,14 @@ class Zombie {
           this.playClip(this.cfg.crawl, 0.08);
         }
       } else if (this._blastDeath && this.actions[isWalker ? 'dying_lying_revenant' : 'dying_lying']) {
-        // v3.88: blast se ud ke gira zombie zameen par leta hua marta
-        // hai (khade hokar death clip nahi chalega — ajeeb lagega).
+        // v4.07 Zakariya: blast se gira zombie hawa wala mara leta
+        // pose hi rakhega — death animation dobara shuru nahi hogi,
+        // wahi leta reh ke gayab hoga.
         const bdClip = isWalker ? 'dying_lying_revenant' : 'dying_lying';
-        this.deathT = deathDur(bdClip);
-        this.playOnce(bdClip, 0.08);
+        this.deathT = 2.4;
+        this.playOnce(bdClip, 0.05);
+        const bdAct = this.actions[bdClip];
+        if (bdAct && bdAct.getClip()) bdAct.time = Math.max(0, bdAct.getClip().duration - 0.05);
       } else if (this.actions[isWalker ? 'zombie_dying_revenant' : 'zombie_dying'] && Math.random() < 0.5) {
         // STANDING DEATH VARIETY (v3.18, walker added v3.21): 50/50
         // between the zombie's configured death and the extra 'zombie_dying'
@@ -1571,12 +1574,24 @@ class Zombie {
     this.state = 'blast';
     this.stateT = 0;
     this._blastVel = { x: launchDirX * hSpeed, y: vSpeed, z: launchDirZ * hSpeed };
-    this._blastSpin = (Math.random() < 0.5 ? -1 : 1) * (2.2 + Math.random() * 2.8);
     this._blastDir = { x: launchDirX, z: launchDirZ };
+    this.scene.rotation.x = 0;
+    this.scene.rotation.z = 0;
     this.scene.rotation.y = Math.atan2(dirX, dirZ);
-    // v3.97 Zakariya: udte hue death animation lagi rahe, khade-khade
-    // feka hua na dikhe. HP bacha ho to gir ke uthne wali zonefall chalegi.
-    this.playOnce(this.typeKey === 'walker' ? 'dying_lying_revenant' : 'dying_lying', 0.05);
+    // v4.07 Zakariya: blast me hawa me SAB mara-hua leta pose hi
+    // dikhe — HP 0 wali death animation ka aakhri leta frame, hawa
+    // me wahi ruka hua. Girne wali death animation hawa me nahi
+    // chalegi, palti (tumble) bhi nahi. HP bacha ho to zameen par
+    // leta reh ke uthne wali animation, HP 0 ho to wahi mara leta
+    // reh ke gayab.
+    const lyingClip = this.typeKey === 'walker' ? 'dying_lying_revenant' : 'dying_lying';
+    this._blastLyingClip = lyingClip;
+    this.playOnce(lyingClip, 0.1);
+    const lyingAct = this.actions[lyingClip];
+    if (lyingAct) {
+      const ld = lyingAct.getClip();
+      if (ld) lyingAct.time = Math.max(0, ld.duration - 0.05);
+    }
     const screamed = this._startBurnFx(burn); // v3.91 jalti cheekh usi pal
     if (this._blastLethal) {
       // v3.90 Zakariya: bilkul paas wala UDTE HI mar jaye — par udta/
@@ -1685,10 +1700,16 @@ class Zombie {
       environment.resolveCollisions(this.scene.position, this._blastTmpVel, this.cfg.radius, this.scene.position.y, null, true);
       v.x = this._blastTmpVel.x; v.z = this._blastTmpVel.z;
     }
-    // hawa me palti (tumble) — udne ki disha ke lambvat
-    const spin = (this._blastSpin || 4) * dt;
-    this.scene.rotation.x += spin * (this._blastDir ? this._blastDir.z : 1);
-    this.scene.rotation.z -= spin * (this._blastDir ? this._blastDir.x : 0);
+    // v4.07 Zakariya: hawa me palti (tumble) nahi — mara leta pose
+    // seedha rahega, shareer ghumega nahi.
+    this.scene.rotation.x = 0;
+    this.scene.rotation.z = 0;
+    // leta pose aakhri frame par ruka rahe (mixer use aage na badhaye)
+    const lyingAct = this._blastLyingClip && this.actions[this._blastLyingClip];
+    if (lyingAct) {
+      const ld = lyingAct.getClip();
+      if (ld) lyingAct.time = Math.max(0, ld.duration - 0.05);
+    }
     const groundY = (environment && environment.getGroundHeightAt)
       ? environment.getGroundHeightAt(this.scene.position.x, this.scene.position.z, this.cfg.radius) : 0;
     if (this.scene.position.y <= groundY && v.y < 0) {
@@ -1699,16 +1720,12 @@ class Zombie {
         // jalta hua gira — laash zameen par leti rahegi, uthegi nahi
         this._blastDeath = true;
         if (this._blastKillCounted) {
-          // v3.90 kill udte hi gin liya tha; ab sirf leta death pose
+          // v3.90 kill udte hi gin liya tha. v4.07 Zakariya: girne
+          // par death animation dobara nahi chalegi — hawa wala
+          // mara leta pose hi zameen par ruka rahega, phir gayab.
           this.state = 'dying';
           if (this._hpSprite) this._hpSprite.visible = false;
-          const isW = this.typeKey === 'walker';
-          const clip = isW ? 'dying_lying_revenant' : 'dying_lying';
-          if (this.actions[clip]) {
-            const d = this.actions[clip].getClip();
-            this.deathT = Math.min((d ? d.duration : 1.4) + 0.8, 4.0);
-            this.playOnce(clip, 0.08);
-          } else { this.deathT = 1.8; }
+          this.deathT = 2.4;
         } else {
           this.state = 'chase'; // takeDamage death branch state set karega
           this.hp = Math.min(this.hp, 1);
