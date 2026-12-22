@@ -939,7 +939,7 @@ body.touch .fps-counter { padding: 4px 8px; font-size: 10px; }
 
 /* Vitals: compact, above the joystick, no text labels */
 body.touch .player-vitals-panel {
-  position: fixed; left: 14px; bottom: 168px; width: 190px;
+  position: fixed; left: 14px; bottom: 252px; width: 190px; /* v4.10 left FIRE ke upar, overlap nahi */
   padding: 10px 12px; background: rgba(14, 18, 25, 0.6);
 }
 body.touch .vitals-header { display: none; }
@@ -992,7 +992,6 @@ body.touch #touch-buttons {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.35);
   background: rgba(10, 14, 20, 0.45); color: #e8f0f2;
-  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
   padding: 0; cursor: pointer; user-select: none; -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -1008,15 +1007,19 @@ body.touch #touch-buttons {
   color: #fff; transform: scale(0.94);
 }
 /* Primary cluster, bottom-right (2 rows) — compact */
-.tbtn-fire  { width: 78px; height: 78px; background: rgba(255, 0, 85, 0.30); border-color: rgba(255, 120, 150, 0.6); }
-.tbtn-fire-right { right: 14px; bottom: 14px; }
-.tbtn-fire-left { left: 14px; bottom: 128px; width: 68px; height: 68px; } /* PUBG left fire, above joystick */
-.tbtn-fire.active { background: rgba(255, 0, 85, 0.55); border-color: #ff5588; }
-.tbtn-crouch { right: 78px; bottom: 14px; width: 42px; height: 42px; }
-.tbtn-reload { right: 128px; bottom: 16px; width: 36px; height: 36px; }
-.tbtn-jump  { right: 16px; bottom: 80px; width: 44px; height: 44px; }
-.tbtn-aim   { right: 68px; bottom: 78px; width: 44px; height: 44px; }
-.tbtn-punch { right: 120px; bottom: 76px; width: 36px; height: 36px; }
+/* v4.10: fire sabse bada + sabse upar, aas-paas ke button se 10px+ gap.
+   Pehle crouch/jump/aim fire ke upar chadhe the, isliye halka touch
+   dusre button par padta tha aur fire late/miss lagta tha. */
+.tbtn-fire  { width: 92px; height: 92px; z-index: 5; background: rgba(255, 0, 85, 0.34); border: 2px solid rgba(255, 120, 150, 0.75); box-shadow: 0 0 0 4px rgba(255,0,85,0.10), 0 4px 16px rgba(0,0,0,0.45); }
+.tbtn-fire-right { right: 16px; bottom: 16px; }
+.tbtn-fire-left { left: 16px; bottom: 150px; width: 80px; height: 80px; } /* PUBG left fire, joystick+vitals se alag */
+.tbtn-fire .tbtn-tag { font-size: 9px; }
+.tbtn-fire.active { background: rgba(255, 0, 85, 0.62); border-color: #ff5588; }
+.tbtn-crouch { right: 118px; bottom: 18px; width: 48px; height: 48px; }
+.tbtn-reload { right: 176px; bottom: 20px; width: 44px; height: 44px; }
+.tbtn-jump  { right: 18px; bottom: 118px; width: 52px; height: 52px; }
+.tbtn-aim   { right: 80px; bottom: 118px; width: 52px; height: 52px; }
+.tbtn-punch { right: 142px; bottom: 122px; width: 44px; height: 44px; }
 /* Sprint, to the right of the joystick (left) */
 .tbtn-sprint { left: 126px; bottom: 24px; width: 42px; height: 42px; }
 /* Secondary row, top-right under the ammo panel */
@@ -1037,10 +1040,13 @@ body.touch #touch-buttons {
 @media (orientation: portrait) and (pointer: coarse) {
   #joystick-base { width: 88px; height: 88px; }
   #joystick-knob { width: 38px; height: 38px; margin: -19px 0 0 -19px; }
-  .tbtn-fire { width: 72px; height: 72px; } .tbtn-fire-left { width: 64px; height: 64px; bottom: 122px; }
-  .tbtn-jump, .tbtn-aim { width: 42px; height: 42px; }
-  .tbtn-crouch { width: 40px; height: 40px; }
-  body.touch .player-vitals-panel { bottom: 138px; width: 150px; }
+  .tbtn-fire { width: 84px; height: 84px; } .tbtn-fire-left { width: 72px; height: 72px; bottom: 142px; }
+  .tbtn-jump { width: 48px; height: 48px; bottom: 110px; }
+  .tbtn-aim { width: 48px; height: 48px; right: 76px; bottom: 110px; }
+  .tbtn-punch { width: 40px; height: 40px; right: 134px; bottom: 114px; }
+  .tbtn-crouch { width: 44px; height: 44px; right: 110px; }
+  .tbtn-reload { width: 40px; height: 40px; right: 164px; }
+  body.touch .player-vitals-panel { bottom: 224px; width: 150px; }
   body.touch .weapon-hud-panel { top: 70px; }
   /* ammo panel is taller/lower in portrait, so push the secondary row below it */
   .tbtn-dodge, .tbtn-roll, .tbtn-kick, .tbtn-view, .tbtn-holster, .tbtn-fullscreen { top: 126px; }

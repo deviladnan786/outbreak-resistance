@@ -3870,6 +3870,10 @@ float lineAt(float x,float w){return 1.0-smoothstep(w,w*2.2,abs(x));}
   }
 
   handleWeapon(delta, input) {
+    // v4.10 instant tap: button frame se pehle chhut bhi jaye to ek shot
+    // queue se chalega; queue yahi consume hoti hai, delayed shot nahi.
+    const fireQueued = Boolean(input && input.fireQueued);
+    if (input) input.fireQueued = false;
     if (this.fireTimer > 0) this.fireTimer -= delta;
 
     // Recoil recovery spring
@@ -3908,7 +3912,7 @@ float lineAt(float x,float w){return 1.0-smoothstep(w,w*2.2,abs(x));}
       if (!input.keys['KeyE']) this._eMeleeConsumed = false;
       // UNARMED MODE: Left-Click triggers GTA-style punches with both hands!
       const canPunch = !this.isRolling && !this.isKicking && !this.isDropkicking && !this.isWallRunning && !this.isWallBackflipping && !this.isShootdodging;
-      const punchTrigger = input.mouseLeftHeld && canPunch;
+      const punchTrigger = (input.mouseLeftHeld || fireQueued) && canPunch;
 
       if (punchTrigger && !this.isPunching) {
         this.isPunching = true;
@@ -3987,7 +3991,7 @@ float lineAt(float x,float w){return 1.0-smoothstep(w,w*2.2,abs(x));}
 
     // Firing enabled in normal stance OR mid-air during Max Payne shootdodge dive!
     const canFireStuntState = !this.isRolling && !this.isKicking && !this.isDropkicking && !this.isWallRunning && !this.isWallBackflipping;
-    if (input.mouseLeftHeld && this.fireTimer <= 0 && !this.isReloading && canFireStuntState) {
+    if ((input.mouseLeftHeld || fireQueued) && this.fireTimer <= 0 && !this.isReloading && canFireStuntState) {
       if (this.ammoClip > 0) {
         this.fire();
       } else {

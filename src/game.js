@@ -13,7 +13,8 @@ class OutbreakGame {
       mouseScreen: { x: window.innerWidth / 2, y: window.innerHeight / 2 },
       mouseLeftHeld: false,
       mouseRightHeld: false,
-      sensitivity: 1.0,
+      sensitivity: (() => { try { const v = parseFloat(localStorage.getItem('outbreak_sensitivity')); return (v >= 0.2 && v <= 3.0) ? v : 1.0; } catch (e) { return 1.0; } })(),
+      fireQueued: false, // v4.10: halka sa tap bhi frame se pehle chhut jaye to shot miss nahi hoga
       // Mobile joystick (v3.8): -1..1, up = joyY -1. Set by touch controls.
       joyX: 0,
       joyY: 0,
@@ -64,6 +65,12 @@ class OutbreakGame {
     // Free mouse-look yaw/pitch angles for 3rd & 1st person modes
     this.cameraYaw = 0;
     this.cameraPitch = 0.05;
+    // v4.10 smooth professional look: input target ko turant likhta hai,
+    // dikhne wala camera har frame uski taraf frame-rate-independent
+    // damp se badhta hai. Haath/mouse ke chhote jitter screen par jhatke
+    // nahi bante, aur rukne par camera target par hi stable rukta hai.
+    this._camYawTarget = 0;
+    this._camPitchTarget = 0.05;
 
     // Trauma-based camera shake (game-feel). addTrauma() raises it;
     // applyCameraShake() decays it and offsets the camera after it is
@@ -98,6 +105,42 @@ class OutbreakGame {
     window.addEventListener('resize', () => this.onWindowResize());
 
     this.animate();
+  }
+
+  // v4.10: ek hi look raasta mouse + touch + fire-drag ke liye.
+  // ADS/scope par sensitivity apne aap kam (4x sabse stable), upar-neeche
+  // halka kam taaki nishana idhar-udhar na bhage. Ek event ke bade spike
+  // (pointer-lock jump / touch report glitch) clamp hote hain.
+  _applyLookDelta(dx, dy, baseSens) {
+    if (this.cameraModes[this.cameraModeIndex] === 'TOP_DOWN' || this.isPaused) return;
+    const clampPx = 90;
+    dx = Math.max(-clampPx, Math.min(clampPx, dx || 0));
+    dy = Math.max(-clampPx, Math.min(clampPx, dy || 0));
+    let adsFactor = 1.0;
+    if (this.player && this.player.isAiming) {
+      const scope = this.player._gunScopeKey || 'reddot';
+      adsFactor = scope === 'x4' ? 0.34 : scope === 'x2' ? 0.48 : 0.64;
+    }
+    const sens = baseSens * this.input.sensitivity * adsFactor;
+    this._camYawTarget -= dx * sens;
+    this._camPitchTarget -= dy * sens * 0.82;
+    const lim = Math.PI / 2.5;
+    this._camPitchTarget = Math.max(-lim, Math.min(lim, this._camPitchTarget));
+  }
+  _snapCameraLook(yaw, pitch) {
+    this.cameraYaw = this._camYawTarget = yaw;
+    this.cameraPitch = this._camPitchTarget = pitch;
+  }
+  _smoothCameraLook(delta) {
+    // ADS me thoda zyada damp (stable nishana), aam look tez par smooth.
+    const rate = (this.player && this.player.isAiming) ? 17.0 : 24.0;
+    const a = 1 - Math.exp(-rate * Math.max(0, Math.min(delta, 0.05)));
+    let dyaw = this._camYawTarget - this.cameraYaw;
+    dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw)); // sabse chhota raasta
+    this.cameraYaw += dyaw * a;
+    this.cameraPitch += (this._camPitchTarget - this.cameraPitch) * a;
+    if (Math.abs(dyaw) < 0.00001) this.cameraYaw = this._camYawTarget;
+    if (Math.abs(this._camPitchTarget - this.cameraPitch) < 0.00001) this.cameraPitch = this._camPitchTarget;
   }
 
   // ================================================================
@@ -913,6 +956,7 @@ class OutbreakGame {
       this.input.keys = {};
       this.input.mouseLeftHeld = false;
       this.input.mouseRightHeld = false;
+      this.input.fireQueued = false;
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -945,18 +989,8 @@ class OutbreakGame {
       this.input.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
       // In 3rd person / 1st person, mouse movements directly control yaw & pitch!
-      if (this.cameraModes[this.cameraModeIndex] !== 'TOP_DOWN' && !this.isPaused) {
-        const sens = 0.0022 * this.input.sensitivity;
-        const movementX = e.movementX || 0;
-        const movementY = e.movementY || 0;
-
-        // Natural mouse look: move mouse left -> camera turns left!
-        this.cameraYaw -= movementX * sens;
-        this.cameraPitch -= movementY * sens;
-
-        // Clamp pitch so camera doesn't flip upside down
-        this.cameraPitch = Math.max(-Math.PI / 2.5, Math.min(Math.PI / 2.5, this.cameraPitch));
-      }
+      // v4.10 laptop: raw movement seedha camera par nahi, smooth target par.
+      this._applyLookDelta(e.movementX || 0, e.movementY || 0, 0.0020);
     });
 
     // Pointer lock for immersive 3rd/1st person modes (desktop only — touch
@@ -975,7 +1009,7 @@ class OutbreakGame {
     // never fire the gun).
     window.addEventListener('mousedown', (e) => {
       if (this.isPaused || this.isTouch) return;
-      if (e.button === 0) this.input.mouseLeftHeld = true;
+      if (e.button === 0) { this.input.mouseLeftHeld = true; this.input.fireQueued = true; if (this.player) this.player.fireTimer = 0; }
       if (e.button === 2) {
         // Hold Right-Click to Aim (Combat Strafe Mode / ADS)
         this.player.isAiming = true;
@@ -1020,6 +1054,7 @@ class OutbreakGame {
       input.keys['ShiftLeft'] = false;
       input.mouseLeftHeld = false;
       input.mouseRightHeld = false;
+      input.fireQueued = false;
       ['Space', 'KeyR', 'KeyE', 'AltLeft', 'KeyC', 'KeyK', 'KeyQ'].forEach((k) => { input.keys[k] = false; });
     };
     window.addEventListener('blur', clearTouchInput);
@@ -1121,12 +1156,8 @@ class OutbreakGame {
         input.mouseNDC.x = (t.clientX / window.innerWidth) * 2 - 1;
         input.mouseNDC.y = -(t.clientY / window.innerHeight) * 2 + 1;
         moveCrosshair(t.clientX, t.clientY);
-        if (this.cameraModes[this.cameraModeIndex] !== 'TOP_DOWN' && !this.isPaused) {
-          const sens = 0.0022 * input.sensitivity * 2.2; // touch needs a bigger gain than a mouse
-          this.cameraYaw -= dx * sens;
-          this.cameraPitch -= dy * sens;
-          this.cameraPitch = Math.max(-Math.PI / 2.5, Math.min(Math.PI / 2.5, this.cameraPitch));
-        }
+        // v4.10 mobile: pehle 0.00484 rad/px tha (jhatka), ab stable gain.
+        this._applyLookDelta(dx, dy, 0.0036);
       }
     };
     const onCamEnd = (e) => {
@@ -1186,12 +1217,7 @@ class OutbreakGame {
           input.mouseScreen.x = x; input.mouseScreen.y = y;
           input.mouseNDC.x = (x / window.innerWidth) * 2 - 1;
           input.mouseNDC.y = -(y / window.innerHeight) * 2 + 1;
-          if (self.cameraModes[self.cameraModeIndex] !== 'TOP_DOWN' && !self.isPaused) {
-            const sens = 0.0022 * input.sensitivity * 2.2;
-            self.cameraYaw -= dx * sens;
-            self.cameraPitch -= dy * sens;
-            self.cameraPitch = Math.max(-Math.PI / 2.5, Math.min(Math.PI / 2.5, self.cameraPitch));
-          }
+          self._applyLookDelta(dx, dy, 0.0036); // fire-drag aim, camera-drag jaisa hi smooth
         };
         btn.addEventListener('pointerdown', (e) => {
           e.preventDefault(); e.stopPropagation();
@@ -1238,7 +1264,7 @@ class OutbreakGame {
     // first shot (fireTimer zeroed), hold = continuous auto fire.
     let fireHeld = 0;
     bindBtn('fire',
-      () => { fireHeld++; input.mouseLeftHeld = true; if (self.player) self.player.fireTimer = 0; },
+      () => { fireHeld++; input.mouseLeftHeld = true; input.fireQueued = true; if (self.player) self.player.fireTimer = 0; },
       () => { fireHeld = Math.max(0, fireHeld - 1); if (fireHeld === 0) input.mouseLeftHeld = false; });
     bindBtn('aim',
       () => { input.mouseRightHeld = true; },
@@ -1489,8 +1515,7 @@ class OutbreakGame {
 
     // If switching to 3rd or 1st person, initialize yaw to player's current facing direction
     if (mode !== 'TOP_DOWN') {
-      this.cameraYaw = this.player.mesh.rotation.y;
-      this.cameraPitch = 0.05;
+      this._snapCameraLook(this.player.mesh.rotation.y, 0.05);
       if (!this.isTouch && this.container.requestPointerLock) {
         this.container.requestPointerLock();
       }
@@ -1518,10 +1543,13 @@ class OutbreakGame {
     if (backMenuBtn) backMenuBtn.addEventListener('click', () => this.returnToMenu());
 
     if (sensSlider) {
+      sensSlider.value = String(this.input.sensitivity);
+      if (sensVal) sensVal.textContent = `${this.input.sensitivity.toFixed(1)}x`;
       sensSlider.addEventListener('input', (e) => {
         const val = parseFloat(e.target.value);
         this.input.sensitivity = val;
         sensVal.textContent = `${val.toFixed(1)}x`;
+        try { localStorage.setItem('outbreak_sensitivity', String(val)); } catch (err) {}
       });
     }
 
@@ -1791,8 +1819,7 @@ class OutbreakGame {
       prevFov: this.camera.fov, endPos, lookEnd,
       lookPlayer: V(p.x, p.y + 1.35, p.z)
     };
-    this.cameraYaw = 0;
-    this.cameraPitch = 0.05;
+    this._snapCameraLook(0, 0.05);
     this.cameraModeIndex = 0; // THIRD_PERSON — intro wahi par khatm hota hai
     this.input.keys = {};
     this.input.mouseLeftHeld = false;
@@ -2074,6 +2101,7 @@ class OutbreakGame {
   }
 
   updateCamera(delta) {
+    this._smoothCameraLook(delta); // v4.10
     const isADS = this.player.isAiming;
     const mode = this.cameraModes[this.cameraModeIndex];
 
@@ -2129,7 +2157,7 @@ class OutbreakGame {
       // Smooth dynamic FOV (50° normal -> 30° when scoped)
       const targetFov = isADS ? 30 : 50;
 
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 10.0 * delta);
+      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-10.0 * delta));
       this.camera.updateProjectionMatrix();
 
       // PUBG TPP Over-the-Right-Shoulder Aim View:
@@ -2171,7 +2199,7 @@ class OutbreakGame {
     // ==========================================
     else if (mode === 'FIRST_PERSON') {
       const targetFov = isADS ? 38 : 65;
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 12.0 * delta);
+      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-12.0 * delta));
       this.camera.updateProjectionMatrix();
 
       const cosPitch = Math.cos(this.cameraPitch);
