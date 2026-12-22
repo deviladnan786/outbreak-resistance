@@ -494,6 +494,7 @@ class OutbreakGame {
         if (p._leonLoadFailed) return 'LEON — LOAD FAILED';
         return 'LOADING: LEON — LEON_WELDED.GLB';
       }
+      if (p && p.isSurvivorLoaded && !p._m416Installed) return 'LOADING: M416 RIFLE';
       if (p && p.leonTexPending) {
         const tex = p.leonTexPending();
         if (tex) return 'LOADING: LEON TEXTURE — ' + tex.toUpperCase();
@@ -564,6 +565,7 @@ class OutbreakGame {
       if (pl && pl.animProgress) { const ap = pl.animProgress(); done += ap[0]; total += Math.max(ap[1], 55); }
       else total += 55;
       if (zm && zm.allTotal) { done += zm.allLoadedCount(); total += zm.allTotal(); }
+      total += 4; if (pl) done += Math.min(pl._m416PartsSettled || 0, 4); // v4.12 M416+scopes
       total += 3; if (window.soundEngine && window.soundEngine.thunderSettledCount) done += window.soundEngine.thunderSettledCount(); // v3.65 thunder set
       total += 2; if (window.soundEngine && window.soundEngine.playerVoiceSettledCount) done += window.soundEngine.playerVoiceSettledCount(); // v3.67 player voice set
       total += 3; if (window.soundEngine && window.soundEngine.burningScreamSettledCount) done += window.soundEngine.burningScreamSettledCount(); // v3.91 jalti cheekh set
@@ -579,7 +581,7 @@ class OutbreakGame {
       const pl = this.player, zm = this.zombieManager;
       return !!(pl && pl.isSurvivorLoaded && pl.leonTexAllLoaded && pl.leonTexAllLoaded() &&
         pl.animsSettled && pl.animsSettled() &&
-        pl.actions && pl.actions['idleAiming'] &&
+        pl.actions && pl.actions['idleAiming'] && pl._m416Installed && // v4.12 purani procedural gun par match shuru nahi hoga
         zm && zm.allSettled && zm.allSettled() &&
         (!window.soundEngine || !window.soundEngine.thunderSettled || window.soundEngine.thunderSettled()) &&
         (!window.soundEngine || !window.soundEngine.playerVoiceSettled || window.soundEngine.playerVoiceSettled()) &&

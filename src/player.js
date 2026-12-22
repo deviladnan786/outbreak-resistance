@@ -230,6 +230,7 @@ class PlayerOperator {
     } catch (e) {}
     this._gunSkinUniform.value = this._gunSkinId;
     this._gunScopes = {}; this._gunScopesFp = {}; this._m416LoadStarted = false;
+    this._m416Installed = false; this._m416PartsSettled = 0; // v4.12 loading gate
     // v3.39 Stage 2: run head damp blend (see _RUN_HEAD_YAW_DAMP /
     // _RUN_HEAD_PITCH_LIFT) — 0 = clip pose, 1 = full +28 deg yaw damp
     // + -7 deg pitch lift, both measured live on the retargeted 31f
@@ -2705,7 +2706,7 @@ float lineAt(float x,float w){return 1.0-smoothstep(w,w*2.2,abs(x));}
     const loader = new THREE.GLTFLoader();
     const parts = {};
     let pending = 4;
-    const done = () => { if (--pending === 0 && parts.rifle) this._installM416(parts); };
+    const done = () => { this._m416PartsSettled++; if (--pending === 0 && parts.rifle) this._installM416(parts); };
     const load = (key, url) => loadWithTimeout(loader, url,
       (g) => { parts[key] = g.scene; done(); },
       (err) => { console.warn('[Player] M416 part failed, purani gun rahegi:', url, err); done(); },
@@ -2807,6 +2808,7 @@ float lineAt(float x,float w){return 1.0-smoothstep(w,w*2.2,abs(x));}
     }
     this.setGunSkin(this._gunSkinId);
     this.setGunScope(this._gunScopeKey);
+    this._m416Installed = true; // v4.12: gate tabhi khule jab asal gun lag jaye
     console.log('[Player] M416 installed (skin ' + this._gunSkinId + ', scope ' + this._gunScopeKey + ')');
   }
 
