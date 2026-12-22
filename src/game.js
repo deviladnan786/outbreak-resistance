@@ -144,6 +144,28 @@ class OutbreakGame {
       const backBtn = document.getElementById('menu-howto-close');
       if (backBtn) backBtn.addEventListener('click', () => howtoPanel.classList.add('hidden'));
     }
+    // v4.08 LOADOUT: M416 skin/scope select, localStorage me save hota hai
+    // (player.setGunSkin/setGunScope), gun load hone par wahi lagta hai.
+    const loadoutBtn = document.getElementById('menu-loadout');
+    const loadoutPanel = document.getElementById('menu-loadout-panel');
+    if (loadoutBtn && loadoutPanel) {
+      loadoutBtn.addEventListener('click', () => loadoutPanel.classList.remove('hidden'));
+      const lback = document.getElementById('menu-loadout-close');
+      if (lback) lback.addEventListener('click', () => loadoutPanel.classList.add('hidden'));
+      const markSel = () => {
+        const sk = this.player ? this.player._gunSkinId : 0;
+        const sc = this.player ? this.player._gunScopeKey : 'reddot';
+        loadoutPanel.querySelectorAll('[data-skin]').forEach((b) =>
+          b.classList.toggle('sel', parseInt(b.dataset.skin, 10) === sk));
+        loadoutPanel.querySelectorAll('[data-scope]').forEach((b) =>
+          b.classList.toggle('sel', b.dataset.scope === sc));
+      };
+      loadoutPanel.querySelectorAll('[data-skin]').forEach((b) =>
+        b.addEventListener('click', () => { if (this.player) this.player.setGunSkin(parseInt(b.dataset.skin, 10)); markSel(); }));
+      loadoutPanel.querySelectorAll('[data-scope]').forEach((b) =>
+        b.addEventListener('click', () => { if (this.player) this.player.setGunScope(b.dataset.scope); markSel(); }));
+      markSel();
+    }
   }
 
   // Menu START GAME: hide the menu, show the loading screen, and start

@@ -218,6 +218,18 @@ class PlayerOperator {
     // moving its marker (see _lhGripMarker, next to tpRifle).
     this._lhPinActive = false; // kept name: the gun solver reads it
     this._lhIkWeight = 0; // 0 = clip pose, 1 = full IK; ramps at 5/s
+    // v4.08 M416 skin/scope select (menu LOADOUT), localStorage me save.
+    this._gunSkinUniform = { value: 0 };
+    this._gunTimeUniform = { value: 0 };
+    this._gunSkinId = 0; this._gunScopeKey = 'reddot';
+    try {
+      const _sk = parseInt(localStorage.getItem('outbreak_gun_skin') || '0', 10);
+      if (_sk >= 0 && _sk <= 5) this._gunSkinId = _sk;
+      const _sc = localStorage.getItem('outbreak_gun_scope');
+      if (['none','reddot','x2','x4'].includes(_sc)) this._gunScopeKey = _sc;
+    } catch (e) {}
+    this._gunSkinUniform.value = this._gunSkinId;
+    this._gunScopes = {}; this._gunScopesFp = {}; this._m416LoadStarted = false;
     // v3.39 Stage 2: run head damp blend (see _RUN_HEAD_YAW_DAMP /
     // _RUN_HEAD_PITCH_LIFT) — 0 = clip pose, 1 = full +28 deg yaw damp
     // + -7 deg pitch lift, both measured live on the retargeted 31f
@@ -317,6 +329,7 @@ class PlayerOperator {
     if (this._survivorLoadStarted) return;
     this._survivorLoadStarted = true;
     this.loadSurvivorCharacter();
+    this.loadM416(); // v4.08 gun+scopes bhi loading screen par hi
   }
 
   initRootGroup() {
@@ -2388,7 +2401,7 @@ class PlayerOperator {
       (this.currentActionName === 'runFwd' || this.currentActionName === 'runFwdLeft' || this.currentActionName === 'runBwdRight');
     // v3.41: plain-W runFwd joins the 0.30 set — 0.45 locks the elbow in
     // the walk clip, same as ADS-walk (v3.36 note).
-    this._lhGripMarker.position.z = ((this.isAiming && this.isMoving) || firingLock || this.currentActionName === 'runFwd') ? 0.30 : 0.45;
+    this._lhGripMarker.position.z = ((this.isAiming && this.isMoving) || firingLock || this.currentActionName === 'runFwd') ? 0.34 : 0.45; // v4.08 M416 handguard rear z=0.326
     // Fresh world matrices: the mixer + spine dampening already ran
     // this frame, but the gun socket quat is one frame old here (the
     // gun solver runs later in updateSurvivorKinematics) — the marker
@@ -2549,6 +2562,252 @@ class PlayerOperator {
     if (this.survivorSpine2) {
       this.survivorSpine2.rotation.set(0.06, isLeftWall ? -0.12 : 0.12, 0);
     }
+  }
+
+
+  // =========================================================================
+  // v4.08 M416 (Sculta model) + SKINS + SCOPES — Zakariya: purani code-wali
+  // gun hata ke asal M416, menu se skin/scope select. Model Sculta axes me
+  // hai (X = stock->muzzle, Y up, Z side); game gun-local frame Z forward
+  // hai, isliye inner group rotation.y=-PI/2 (sculta X -> game Z, ejection
+  // port game +X = right side). Origin = pistol grip centre (purani gun
+  // jaisa hi), taaki right-hand socket aur gun solver bina badle chalein.
+  // Left palm marker handguard ke neeche hai, IK wahi purana hai.
+  // Skins shader-code se banti hain (koi texture download nahi), design
+  // poori gun par ek saath flow hota hai. Scope teeno loading screen par
+  // hi load hote hain (loadWithTimeout queue), match me download nahi.
+  // =========================================================================
+  _gunSkinGLSL() { return `
+uniform int uSkin; uniform float uTime; uniform float uPart; uniform vec3 uOffset;
+varying vec3 vSkinPos; varying vec3 vSkinNor;
+float shash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float snoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+ return mix(mix(shash(i),shash(i+vec2(1,0)),f.x),mix(shash(i+vec2(0,1)),shash(i+vec2(1,1)),f.x),f.y);}
+float sfbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<4;i++){v+=a*snoise(p);p=p*2.03+vec2(17.3,9.1);a*=0.5;}return v;}
+vec3 voro(vec2 p){vec2 ip=floor(p),fp=fract(p);float f1=8.0,f2=8.0;float id=0.0;
+ for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 g=vec2(float(i),float(j));
+  vec2 o=vec2(shash(ip+g),shash(ip+g+19.19));vec2 r=g+o-fp;float d=dot(r,r);
+  if(d<f1){f2=f1;f1=d;id=shash(ip+g+7.7);}else if(d<f2){f2=d;}}
+ return vec3(sqrt(f1),sqrt(f2),id);}
+float lineAt(float x,float w){return 1.0-smoothstep(w,w*2.2,abs(x));}
+`; }
+  _gunSkinMain() { return `
+ vec3 skinCol=diffuseColor.rgb; vec3 skinGlow=vec3(0.0); float skinRough=0.42; float skinMetal=0.35;
+ if(uSkin>0){
+  vec3 p=vSkinPos+uOffset;
+  float u=clamp((p.x+0.41)/0.92,0.0,1.0);          /* 0=stock 1=muzzle */
+  float v=clamp((p.y+0.285)/0.38,0.0,1.0);
+  vec2 xy=vec2(p.x,p.y);
+  float grain=0.92+0.16*snoise(xy*420.0);
+  float wear=smoothstep(0.72,0.95,sfbm(xy*55.0+3.0))*0.10;
+  if(uSkin==1){ /* ---------- GLACIER ICE ---------- */
+   vec3 deep=vec3(0.015,0.10,0.28), mid=vec3(0.05,0.42,0.78), pale=vec3(0.62,0.90,1.0), white=vec3(0.94,0.99,1.0);
+   vec3 base=mix(deep,mid,smoothstep(0.0,0.55,u)); base=mix(base,pale,smoothstep(0.55,1.0,u)*0.45);
+   if(uPart>1.5&&uPart<2.5) base=mix(base,pale,0.30);            /* magazine = solid ice */
+   if(uPart>2.5&&uPart<3.5) base=mix(base,deep,0.35);            /* stock/grip deeper */
+   vec3 vo=voro(xy*26.0);
+   float facet=0.72+0.55*vo.z;
+   float crack=1.0-smoothstep(0.0,0.028,vo.y-vo.x);
+   float frost=smoothstep(0.45,0.85,sfbm(xy*38.0));
+   skinCol=base*facet;
+   skinCol=mix(skinCol,white,frost*0.18);
+   skinCol=mix(skinCol,white,crack*0.65);
+   float vein=lineAt(sin((p.x*2.4+p.y*5.5)*6.2831)*0.5+sfbm(xy*14.0)-0.5,0.035);
+   skinGlow=vec3(0.25,0.75,1.0)*(crack*0.55+vein*0.35);
+   skinRough=0.16+0.25*frost; skinMetal=0.05;
+  }else if(uSkin==2){ /* ---------- CRIMSON DRAGON ---------- */
+   vec3 charcoal=vec3(0.035,0.03,0.035), red=vec3(0.55,0.03,0.02), bright=vec3(0.95,0.16,0.03), gold=vec3(0.98,0.72,0.22);
+   vec2 sp=vec2(p.x*34.0,p.y*34.0);
+   float row=floor(sp.y); sp.x+=mod(row,2.0)*0.5;
+   vec2 cell=vec2(fract(sp.x)-0.5,fract(sp.y));
+   float scaleD=length(vec2(cell.x*1.15,cell.y-0.15));
+   float scaleEdge=smoothstep(0.46,0.52,scaleD);
+   float scaleShade=0.62+0.48*smoothstep(0.55,0.05,scaleD);
+   vec3 base=mix(charcoal,red,smoothstep(0.05,0.75,u));
+   if(uPart>1.5&&uPart<2.5) base=mix(red,bright,clamp((0.02-p.y)*2.4,0.0,1.0)); /* mag flame tip */
+   skinCol=base*scaleShade;
+   skinCol=mix(skinCol,charcoal*0.7,scaleEdge*0.8);
+   float stripe=max(lineAt(p.y-0.028,0.0016),lineAt(p.y+0.052,0.0016));
+   stripe*=step(0.12,u)*step(u,0.92);
+   skinCol=mix(skinCol,gold,stripe);
+   if(uPart>3.5&&uPart<4.5) skinCol=mix(skinCol,gold,0.75);                /* rail/barrel/muzzle gold */
+   skinGlow=vec3(1.0,0.22,0.02)*pow(clamp((0.0-p.y)*2.0,0.0,1.0),2.0)*step(1.5,uPart)*step(uPart,2.5)*0.7;
+   skinRough=mix(0.38,0.20,stripe); skinMetal=mix(0.45,1.0,max(stripe,step(3.5,uPart)*step(uPart,4.5)));
+  }else if(uSkin==3){ /* ---------- NEON CYBER ---------- */
+   vec3 base=mix(vec3(0.03,0.015,0.07),vec3(0.07,0.02,0.13),u);
+   vec2 gp=xy*34.0;
+   vec2 cellId=floor(gp); vec2 gf=abs(fract(gp)-0.5);
+   float grid=1.0-smoothstep(0.44,0.5,max(gf.x,gf.y));
+   float trace=0.0; float node=0.0;
+   float h=shash(cellId);
+   if(h>0.45) trace=max(trace,lineAt(fract(gp.y)-0.5,0.020));
+   if(h<0.62) trace=max(trace,lineAt(fract(gp.x)-0.5,0.020));
+   node=smoothstep(0.16,0.05,length(fract(gp)-0.5))*step(0.78,h);
+   float hex=smoothstep(0.75,0.95,snoise(xy*16.0))*0.25;
+   float strip=lineAt(p.y-0.012,0.0011)*step(0.18,u)*step(u,0.95);
+   float pulse=0.75+0.45*sin(uTime*2.6-u*9.0);
+   skinCol=base+vec3(0.10,0.02,0.22)*hex;
+   vec3 cyan=vec3(0.05,0.95,1.0), magenta=vec3(1.0,0.10,0.75);
+   vec3 traceCol=mix(cyan,magenta,step(0.5,u));
+   skinCol=mix(skinCol,traceCol*0.55,clamp(trace+node,0.0,1.0));
+   skinCol=mix(skinCol,cyan,strip);
+   skinGlow=(traceCol*(trace*0.9+node*1.6)+cyan*strip*1.8)*pulse;
+   skinRough=0.30; skinMetal=0.55;
+  }else if(uSkin==4){ /* ---------- ROYAL GOLD ---------- */
+   vec3 black=vec3(0.025,0.022,0.02), gold=vec3(0.98,0.70,0.20), paleGold=vec3(1.0,0.88,0.52);
+   vec2 dp=vec2((p.x+p.y)*17.0,(p.x-p.y)*17.0);
+   vec2 df=abs(fract(dp)-0.5);
+   float lattice=smoothstep(0.455,0.5,max(df.x,df.y));
+   float dotm=smoothstep(0.13,0.06,length(fract(dp)-0.5));
+   float border=max(lineAt(p.y-0.034,0.0018),lineAt(p.y+0.058,0.0018))*step(0.10,u)*step(u,0.94);
+   float goldMask=clamp(lattice*0.9+dotm+border,0.0,1.0);
+   vec3 base=black*(0.8+0.5*sfbm(xy*30.0));
+   if(uPart>1.5&&uPart<3.5){ base=mix(gold*0.75,paleGold,clamp(v,0.0,1.0)); goldMask=max(goldMask,0.85-lattice*0.55); }
+   if(uPart>3.5&&uPart<4.5) goldMask=1.0;
+   skinCol=mix(base,mix(gold,paleGold,sfbm(xy*60.0)),goldMask);
+   skinGlow=vec3(1.0,0.72,0.25)*goldMask*0.10;
+   skinRough=mix(0.42,0.18,goldMask); skinMetal=mix(0.35,1.0,goldMask);
+  }else if(uSkin==5){ /* ---------- TACTICAL CAMO ---------- */
+   float n1=sfbm(xy*19.0), n2=sfbm(xy*33.0+40.0), n3=sfbm(xy*61.0+80.0);
+   vec3 tan=vec3(0.55,0.46,0.30), olive=vec3(0.30,0.34,0.18), brown=vec3(0.32,0.22,0.13), dark=vec3(0.13,0.13,0.11), sand=vec3(0.72,0.62,0.44);
+   vec3 base=tan;
+   base=mix(base,olive,smoothstep(0.42,0.52,n1));
+   base=mix(base,brown,smoothstep(0.55,0.65,n2));
+   base=mix(base,dark,smoothstep(0.62,0.72,n1*n2*1.7));
+   base=mix(base,sand,smoothstep(0.68,0.8,n3)*0.7);
+   float chev=step(0.5,fract((p.x-p.y)*22.0))*step(1.5,uPart)*step(uPart,2.5);
+   base=mix(base,dark,chev*0.45);                                /* magazine chevrons */
+   float stencil=lineAt(p.y-0.02,0.0015)*step(0.25,u)*step(u,0.8);
+   base=mix(base,vec3(0.9,0.88,0.8),stencil*0.45);
+   if(uPart>3.5&&uPart<4.5) base=mix(base,dark,0.55);
+   skinCol=base; skinRough=0.82; skinMetal=0.02;
+  }
+  skinCol*=grain; skinCol=mix(skinCol,vec3(0.75),wear*0.35);
+  diffuseColor.rgb=pow(clamp(skinCol,0.0,1.0),vec3(2.2));
+ }
+`; }
+
+  setGunSkin(id) {
+    this._gunSkinId = Math.max(0, Math.min(5, id | 0));
+    if (this._gunSkinUniform) this._gunSkinUniform.value = this._gunSkinId;
+    try { localStorage.setItem('outbreak_gun_skin', String(this._gunSkinId)); } catch (e) {}
+  }
+  setGunScope(key) {
+    this._gunScopeKey = ['none', 'reddot', 'x2', 'x4'].includes(key) ? key : 'reddot';
+    for (const k in (this._gunScopes || {})) this._gunScopes[k].visible = (k === this._gunScopeKey);
+    for (const k in (this._gunScopesFp || {})) this._gunScopesFp[k].visible = (k === this._gunScopeKey);
+    try { localStorage.setItem('outbreak_gun_scope', this._gunScopeKey); } catch (e) {}
+  }
+
+  loadM416() {
+    if (this._m416LoadStarted || typeof THREE.GLTFLoader === 'undefined') return;
+    this._m416LoadStarted = true;
+    const loader = new THREE.GLTFLoader();
+    const parts = {};
+    let pending = 4;
+    const done = () => { if (--pending === 0 && parts.rifle) this._installM416(parts); };
+    const load = (key, url) => loadWithTimeout(loader, url,
+      (g) => { parts[key] = g.scene; done(); },
+      (err) => { console.warn('[Player] M416 part failed, purani gun rahegi:', url, err); done(); },
+      { timeoutMs: 15000, retries: 2, priority: 1 });
+    load('rifle', 'assets/gun/m416.glb');
+    load('reddot', 'assets/gun/scope_reddot.glb');
+    load('x2', 'assets/gun/scope_2x.glb');
+    load('x4', 'assets/gun/scope_4x.glb');
+  }
+
+  _applyGunSkinShader(root, isScope) {
+    const partOf = (name) => {
+      if (isScope) return 5;
+      if (/magazine|mag_rib|mag_plate/.test(name)) return 2;
+      if (/stock|grip|buttpad/.test(name)) return 3;
+      if (/barrel|muzzle|rail|front|rear|charging|pins|selector|trigger|bolt|forward|shell|eject|port|castle|hg_nut|buffer|mlok/.test(name)) return 4;
+      return 1;
+    };
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true;
+      if (!o.material || o.material.name === 'glass') return;
+      const m = o.material.clone();
+      const part = partOf(o.name || '');
+      const skinU = this._gunSkinUniform, timeU = this._gunTimeUniform;
+      const glsl = this._gunSkinGLSL(), main = this._gunSkinMain();
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uSkin = skinU;
+        sh.uniforms.uTime = timeU;
+        sh.uniforms.uPart = { value: part };
+        sh.uniforms.uOffset = { value: isScope ? new THREE.Vector3(-0.02, 0.062, 0) : new THREE.Vector3(0, 0, 0) };
+        sh.vertexShader = 'varying vec3 vSkinPos; varying vec3 vSkinNor;\n' + sh.vertexShader.replace(
+          '#include <begin_vertex>', '#include <begin_vertex>\n vSkinPos=position; vSkinNor=normal;');
+        sh.fragmentShader = (glsl + '\n' + sh.fragmentShader)
+          .replace('#include <map_fragment>', '#include <map_fragment>\n' + main)
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n if(uSkin>0) roughnessFactor=skinRough;')
+          .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n if(uSkin>0) metalnessFactor=skinMetal;')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n if(uSkin>0) totalEmissiveRadiance+=skinGlow;');
+      };
+      m.customProgramCacheKey = () => 'm416skin';
+      o.material = m;
+    });
+  }
+
+  _buildM416Inner(parts) {
+    // Sculta frame: grip centre (-0.094,-0.09,0), barrel y=0.014,
+    // muzzle x=0.509, stock x=-0.408, handguard x 0.12..0.356 y -0.017..0.045,
+    // rail top y=0.061. Inner scale 1.526 x gunGroup net 0.636 = 0.97,
+    // lambai ~0.89 m asal M416. Offset grip centre ko origin par lata hai.
+    const inner = new THREE.Group();
+    inner.rotation.y = -Math.PI / 2;
+    inner.scale.setScalar(1.526);
+    inner.position.set(0, 0.137, 0.193); // +0.05 aage: lamba stock chehre me na ghuse
+    const rifle = parts.rifle;
+    this._applyGunSkinShader(rifle, false);
+    inner.add(rifle);
+    const scopes = {};
+    for (const k of ['reddot', 'x2', 'x4']) {
+      if (!parts[k]) continue;
+      const s = parts[k];
+      s.position.set(-0.02, 0.062, 0); // rail par, skins test file jaisa
+      this._applyGunSkinShader(s, true);
+      s.visible = (k === this._gunScopeKey);
+      inner.add(s);
+      scopes[k] = s;
+    }
+    return { inner, scopes };
+  }
+
+  _installM416(parts) {
+    // Third-person gun: purana procedural model hatao, marker/muzzle rakho.
+    const tp = this._buildM416Inner(parts);
+    if (this.tpRifle) {
+      const old = this.tpRifle.children.filter((c) => c !== this._lhGripMarker &&
+        c !== this.tpMuzzlePoint && c !== this.tpMuzzleFlash && c !== this.tpMuzzleLight);
+      old.forEach((c) => this.tpRifle.remove(c));
+      this.tpRifle.add(tp.inner);
+      this._gunScopes = tp.scopes;
+      // Muzzle ab asal barrel ke sire par: y 0.158, z 0.92 (gun-local).
+      if (this.tpMuzzlePoint) this.tpMuzzlePoint.position.set(0, 0.158, 0.99);
+      if (this.tpMuzzleFlash) this.tpMuzzleFlash.position.set(0, 0.158, 0.99);
+      if (this.tpMuzzleLight) this.tpMuzzleLight.position.set(0, 0.158, 0.99);
+      // Left palm marker: handguard ke neeche (y 0.105), z IK set karta hai.
+      if (this._lhGripMarker) this._lhGripMarker.position.y = 0.105;
+    }
+    // First-person gun: clone (geometry share, material clone shader ke liye).
+    if (this.fpRifle) {
+      const cloneParts = { rifle: parts.rifle.clone(true) };
+      for (const k of ['reddot', 'x2', 'x4']) if (parts[k]) cloneParts[k] = parts[k].clone(true);
+      const fp = this._buildM416Inner(cloneParts);
+      const oldFp = this.fpRifle.children.filter((c) =>
+        c !== this.fpMuzzlePoint && c !== this.fpMuzzleFlash && c !== this.fpMuzzleLight);
+      oldFp.forEach((c) => this.fpRifle.remove(c));
+      this.fpRifle.add(fp.inner);
+      this._gunScopesFp = fp.scopes;
+      if (this.fpMuzzlePoint) this.fpMuzzlePoint.position.set(0, 0.158, 0.99);
+      if (this.fpMuzzleFlash) this.fpMuzzleFlash.position.set(0, 0.158, 0.99);
+      if (this.fpMuzzleLight) this.fpMuzzleLight.position.set(0, 0.158, 0.99);
+    }
+    this.setGunSkin(this._gunSkinId);
+    this.setGunScope(this._gunScopeKey);
+    console.log('[Player] M416 installed (skin ' + this._gunSkinId + ', scope ' + this._gunScopeKey + ')');
   }
 
   // Create High-Detail 3D Tactical M4A1 Carbine
@@ -2846,6 +3105,7 @@ class PlayerOperator {
   // =========================================================================
   update(delta, input, environment, cameraMode) {
     this.cameraMode = cameraMode;
+    if (this._gunTimeUniform) this._gunTimeUniform.value += delta || 0; // v4.08 neon skin pulse
     // DEAD / DYING (v3.18): no movement, no aiming, no firing while the
     // death animation plays — only the kinematics (death clip) + HUD run.
     if (this.hp <= 0 || this.isDead || this.isDying) {

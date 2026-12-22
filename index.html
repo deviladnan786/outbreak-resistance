@@ -19,10 +19,10 @@
   <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
 
   <!-- Three.js CDN -->
-  <script src="src/three.r128.min.js?v=4.07"></script>
+  <script src="src/three.r128.min.js?v=4.08"></script>
   <!-- Three.js GLTFLoader & FBXLoader -->
-  <script src="src/GLTFLoader.js?v=4.07"></script>
-  <script src="src/fflate.min.js?v=4.07"></script>
+  <script src="src/GLTFLoader.js?v=4.08"></script>
+  <script src="src/fflate.min.js?v=4.08"></script>
   <script src="src/FBXLoader.js?v=leon_v8"></script>
 
   <!-- Google Fonts for Tactical UI -->
@@ -31,7 +31,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
 
   <link rel="icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=4.07">
+  <link rel="stylesheet" href="style.css?v=4.08">
 </head>
 <body>
   <!-- 3D WebGL Canvas Container -->
@@ -69,10 +69,32 @@
       <div class="menu-tagline">SURVIVE 10 MINUTES. HOLD THE SECTOR. EXTRACT.</div>
       <div class="menu-buttons">
         <button id="menu-start" class="menu-btn primary">▶&nbsp; START GAME</button>
+        <button id="menu-loadout" class="menu-btn">🔫&nbsp; LOADOUT — M416 SKIN / SCOPE</button>
         <button id="menu-settings" class="menu-btn">⚙&nbsp; SETTINGS</button>
         <button id="menu-howto" class="menu-btn">?&nbsp; HOW TO PLAY</button>
       </div>
-      <div class="menu-foot">v4.07 · BEST ON DESKTOP — CHROME / EDGE</div>
+      <!-- LOADOUT panel: M416 skin + scope select (v4.08) -->
+      <div id="menu-loadout-panel" class="menu-howto hidden">
+        <div class="menu-howto-title">M416 LOADOUT</div>
+        <div class="loadout-label">GUN SKIN</div>
+        <div class="loadout-row" id="loadout-skins">
+          <button class="loadout-btn" data-skin="0">Default Black</button>
+          <button class="loadout-btn" data-skin="1">Glacier Ice</button>
+          <button class="loadout-btn" data-skin="2">Crimson Dragon</button>
+          <button class="loadout-btn" data-skin="3">Neon Cyber</button>
+          <button class="loadout-btn" data-skin="4">Royal Gold</button>
+          <button class="loadout-btn" data-skin="5">Tactical Camo</button>
+        </div>
+        <div class="loadout-label">SCOPE</div>
+        <div class="loadout-row" id="loadout-scopes">
+          <button class="loadout-btn" data-scope="none">Bina Scope</button>
+          <button class="loadout-btn" data-scope="reddot">Red Dot</button>
+          <button class="loadout-btn" data-scope="x2">2x Scope</button>
+          <button class="loadout-btn" data-scope="x4">4x Scope</button>
+        </div>
+        <button id="menu-loadout-close" class="menu-btn primary menu-howto-back">BACK</button>
+      </div>
+      <div class="menu-foot">v4.08 · BEST ON DESKTOP — CHROME / EDGE</div>
       <div id="menu-hs-tip" class="menu-hs-tip hidden">📱 iPhone fullscreen: Share &rarr; Add to Home Screen, then open from the icon</div>
       <!-- HOW TO PLAY card (hidden until the button is tapped) -->
       <div id="menu-howto-panel" class="menu-howto hidden">
@@ -157,7 +179,7 @@
         <span class="pulse-dot"></span>
         <span class="sector-title">SECTOR 04 // QUARANTINE ZONE</span>
         <span class="sector-short">SECTOR 04</span>
-        <span id="build-version" style="opacity:.65;font-size:11px;letter-spacing:1px;margin-left:8px;">v4.07</span>
+        <span id="build-version" style="opacity:.65;font-size:11px;letter-spacing:1px;margin-left:8px;">v4.08</span>
       </div>
       <div class="mission-timer-box">
         <span class="timer-label">EXTRACTION COUNTDOWN</span>
@@ -213,7 +235,7 @@
     <!-- Bottom Right: Weapon & Ammo HUD -->
     <div class="weapon-hud-panel">
       <div class="weapon-info">
-        <div class="weapon-name" id="weapon-name">M4A1 TACTICAL CARBINE</div>
+        <div class="weapon-name" id="weapon-name">M416 TACTICAL CARBINE</div>
         <div class="fire-mode">SEMI / AUTO [5.56 NATO]</div>
       </div>
       <div class="ammo-counter">
@@ -377,11 +399,11 @@
   </div>
 
   <!-- Core Game Scripts (Cache-Busted to ensure newest Mixamo Mocap Operator loads) -->
-  <script src="src/audio.js?v=4.07"></script>
-  <script src="src/SkeletonUtils.js?v=4.07"></script>
-  <script src="src/zombies.js?v=4.07"></script>
-  <script src="src/environment.js?v=4.07"></script>
-  <script src="src/player.js?v=4.07"></script>
-  <script src="src/game.js?v=4.07"></script>
+  <script src="src/audio.js?v=4.08"></script>
+  <script src="src/SkeletonUtils.js?v=4.08"></script>
+  <script src="src/zombies.js?v=4.08"></script>
+  <script src="src/environment.js?v=4.08"></script>
+  <script src="src/player.js?v=4.08"></script>
+  <script src="src/game.js?v=4.08"></script>
 </body>
 </html>

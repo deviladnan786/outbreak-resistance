@@ -1277,3 +1277,11 @@ body.intro #touch-ui { display: none !important; }
   color: #ffb59d;
   text-shadow: 0 1px 0 rgba(0,0,0,.8);
 }
+
+/* v4.08 LOADOUT panel (M416 skin/scope select) */
+.loadout-label { margin: 14px 0 8px; font-size: 11px; font-weight: 800; letter-spacing: 3px; color: rgba(57,255,106,0.85); text-align: left; }
+.loadout-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.loadout-btn { flex: 1 1 30%; padding: 10px 6px; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; background: rgba(255,255,255,0.05); color: rgba(232,240,242,0.9); font-size: 12px; font-weight: 700; letter-spacing: 0.5px; cursor: pointer; }
+.loadout-btn:hover { background: rgba(255,255,255,0.12); }
+.loadout-btn.sel { border-color: #ffb400; background: rgba(255,180,0,0.16); color: #ffd76a; box-shadow: 0 0 14px rgba(255,180,0,0.25); }
+#menu-loadout-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(480px, 92vw); max-height: 92vh; overflow-y: auto; z-index: 3; margin-top: 0; }
