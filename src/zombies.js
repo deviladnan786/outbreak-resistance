@@ -61,7 +61,7 @@ const _loadFailedUrls = new Set();
 // badle, SIRF ye number badhao, browser purani save file chhod ke nayi
 // download kar lega. Code version (?v=3.92 index.html me) alag hai;
 // use badalne se assets dobara download nahi hote.
-const _ASSET_V = '3'; // v3.95 naye animation clips
+const _ASSET_V = '4'; // v4.06 Bone Brute Mutant Swiping
 function _assetUrl(url) {
   if (typeof url !== 'string' || url.indexOf('assets/') === -1) return url;
   if (/[?&]v=/.test(url)) return url;
@@ -454,9 +454,10 @@ const ZOMBIE_TYPES = {
     // v4.05 Zakariya: mutant walk slow-motion lag rahi thi — 1.15 par
     // clip rate ~0.74 tha. 1.55 par rate ~1.0 (clip ki asal raftaar),
     // speed = rate x natural x scale, pair planted, phislega nahi.
-    chase: 'mutant_walk', attack: 'sweep', attackAlt: 'slam', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
+    chase: 'mutant_walk', attack: 'sweep', attackAlt: 'slam', attack3: 'mutant_swiping', hit: 'hit_feral', death: 'death_brute', crawl: 'crawl',
     attackWindup: 0.92, attackDur: 2.43,
     attackAltWindup: 0.45, attackAltDur: 1.2,
+    attack3Windup: 1.33, attack3Dur: 2.67,
     // v3.22 — BOSS HEIGHT: 2.5m tall (head and shoulders above Leon's
     // 1.8m). Measured in-game before the change: the stomp walk's
     // skinned height runs 1.64–2.05m (mean 1.91m), head-top 1.90m when
@@ -508,6 +509,7 @@ const ZOMBIE_CLIPS = {
   // is simply no longer loaded or referenced by any zombie.
   slam: 'slam.fbx',
   sweep: 'sweep.fbx',
+  mutant_swiping: 'mutant_swiping.fbx',
   roar: 'roar.fbx',
   death_brute: 'death_brute.fbx',
   // v3.18 — Mixamo hit/death/bite clips (animation-only FBX, extracted
@@ -621,7 +623,7 @@ const DEFERRED_TYPES = ['parasite', 'skeleton', 'romero'];
 // needed by a wave-1 zombie — incl. 'lunge', which the constructor
 // builds for EVERY zombie as the crawl-attack fallback, and 'walk',
 // which the boss now uses as his chase clip (loaded at match start).
-const DEFERRED_CLIPS = new Set(['hit_feral', 'death_feral', 'slam', 'sweep', 'roar', 'death_brute', 'kip_up', 'jump']);
+const DEFERRED_CLIPS = new Set(['hit_feral', 'death_feral', 'slam', 'sweep', 'mutant_swiping', 'roar', 'death_brute', 'kip_up', 'jump']);
 // v3.57: only chase/attack/death/hit for wave-1 types gate the match
 // start; every other clip streams in background after gameplayStart.
 const ESSENTIAL_CLIPS = ['walk_revenant', 'attack_revenant', 'death_revenant',
@@ -839,6 +841,7 @@ class Zombie {
     // during wave 1, so they exist by the time a boss spawns in wave 3).
     const bossExtra = [];
     if (this.cfg.attackAlt) bossExtra.push(this.cfg.attackAlt);
+    if (this.cfg.attack3) bossExtra.push(this.cfg.attack3);
     if (this.typeKey === 'skeleton') bossExtra.push('roar', 'run', 'jump');
     for (const clipName of [this.cfg.chase, this.cfg.chaseWave2, this.cfg.attack, this.cfg.hit, this.cfg.death, this.cfg.crawl, 'lunge', ...(this.typeKey === 'parasite' ? ['jump_over'] : []), ...sharedExtra, ...bossExtra]) {
       const clip = manager.clips[clipName];
@@ -1113,15 +1116,13 @@ class Zombie {
   _startAttack() {
     this.state = 'attack';
     this.attackCooldown = 0;
-    let atkClip = this.cfg.attack;
-    if (this.cfg.attackAlt) {
-      this._attackFlip = !this._attackFlip;
-      atkClip = this._attackFlip ? this.cfg.attackAlt : this.cfg.attack;
-    }
+    const atkList = [this.cfg.attack, this.cfg.attackAlt, this.cfg.attack3].filter(Boolean);
+    this._attackIdx = ((this._attackIdx || 0) + 1) % atkList.length;
+    const atkClip = atkList[this._attackIdx];
     this._attackClip = atkClip;
-    const isAlt = atkClip === this.cfg.attackAlt;
-    this._attackWindup = isAlt ? (this.cfg.attackAltWindup !== undefined ? this.cfg.attackAltWindup : this.cfg.attackWindup) : this.cfg.attackWindup;
-    this._attackDur = isAlt ? (this.cfg.attackAltDur !== undefined ? this.cfg.attackAltDur : this.cfg.attackDur) : this.cfg.attackDur;
+    const atkSuffix = atkClip === this.cfg.attackAlt ? 'Alt' : (atkClip === this.cfg.attack3 ? '3' : '');
+    this._attackWindup = this.cfg['attack' + atkSuffix + 'Windup'] !== undefined ? this.cfg['attack' + atkSuffix + 'Windup'] : this.cfg.attackWindup;
+    this._attackDur = this.cfg['attack' + atkSuffix + 'Dur'] !== undefined ? this.cfg['attack' + atkSuffix + 'Dur'] : this.cfg.attackDur;
     if (this.crawling) { this._attackWindup = 0.82; this._attackDur = 1.15; }
     this.stateT = this._attackDur;
     this.damageDealt = false;
@@ -2580,6 +2581,13 @@ class ZombieManager {
               if (name === 'kip_up_revenant' || name === 'zombie_stand_up_revenant') {
                 let mx = -1e9; for (let i = 1; i < v.length; i += 3) mx = Math.max(mx, v[i]);
                 if (mx < 0.6) { const off = 0.82 - mx; for (let i = 1; i < v.length; i += 3) v[i] += off; }
+              }
+              // v4.06 Mutant Swiping Amethyst par download hui thi — uski
+              // hips Y meter me hai, loader use cm samajh kar ~0.01 kar
+              // deta hai, boss zameen me dhans jata tha. Y x100 karo.
+              if (name === 'mutant_swiping') {
+                let mx = -1e9; for (let i = 1; i < v.length; i += 3) mx = Math.max(mx, v[i]);
+                if (mx > 0 && mx < 10) { for (let i = 1; i < v.length; i += 3) v[i] *= 100; }
               }
               const x0 = Math.abs(v[0]) > 20 ? 0 : v[0];
               const z0 = Math.abs(v[2]) > 20 ? 0 : v[2];
