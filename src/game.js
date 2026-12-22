@@ -143,6 +143,25 @@ class OutbreakGame {
     if (Math.abs(this._camPitchTarget - this.cameraPitch) < 0.00001) this.cameraPitch = this._camPitchTarget;
   }
 
+  // v4.11 touchpad reliability: pointer lock sirf container 'click' par
+  // manga jata tha — HUD par click/fire se lock nahi lagta tha, cursor
+  // screen kinare par atak jata tha aur camera ruk jata tha; fire ke
+  // baad click container tak pahuncha to lock lagkar camera chalne
+  // lagta tha. Ab fire/aim mousedown par bhi lock manga jata hai, aur
+  // lock na ho to clientX/Y delta se look chalta hai (movementX
+  // touchpad par kabhi 0 aata hai). Esc ke baad Chrome ka cooldown
+  // rejection promise me aata hai — pakad liya, error nahi.
+  _requestPointerLock() {
+    if (this.isTouch || this.isPaused) return;
+    if (this.cameraModes[this.cameraModeIndex] === 'TOP_DOWN') return;
+    if (document.pointerLockElement === this.container) return;
+    if (!this.container.requestPointerLock) return;
+    try {
+      const r = this.container.requestPointerLock();
+      if (r && r.catch) r.catch(() => {});
+    } catch (e) { /* cooldown — agla click phir try karega */ }
+  }
+
   // ================================================================
   // v3.22 — HOME / MENU SCREEN. The page loads straight into this
   // light HTML/CSS menu (no 3D models, no game assets), so the
@@ -988,20 +1007,23 @@ class OutbreakGame {
       this.input.mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
       this.input.mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
-      // In 3rd person / 1st person, mouse movements directly control yaw & pitch!
-      // v4.10 laptop: raw movement seedha camera par nahi, smooth target par.
-      this._applyLookDelta(e.movementX || 0, e.movementY || 0, 0.0020);
+      // v4.11: lock ho to movementX/Y (kinara nahi), lock na ho to
+      // client delta — touchpad par movementX kabhi 0 aata hai, isliye
+      // camera kabhi chalta tha kabhi nahi.
+      const locked = document.pointerLockElement === this.container;
+      let dx, dy;
+      if (locked) { dx = e.movementX || 0; dy = e.movementY || 0; }
+      else if (this._lastMouseX === undefined || this._lastMouseX === null) { dx = 0; dy = 0; }
+      else { dx = e.clientX - this._lastMouseX; dy = e.clientY - this._lastMouseY; }
+      this._lastMouseX = e.clientX; this._lastMouseY = e.clientY;
+      this._applyLookDelta(dx, dy, 0.0020);
     });
 
     // Pointer lock for immersive 3rd/1st person modes (desktop only — touch
     // devices use drag-to-look and have no pointer lock).
-    this.container.addEventListener('click', () => {
-      if (this.isTouch) return;
-      if (this.cameraModes[this.cameraModeIndex] !== 'TOP_DOWN' && !this.isPaused) {
-        if (this.container.requestPointerLock) {
-          this.container.requestPointerLock();
-        }
-      }
+    this.container.addEventListener('click', () => this._requestPointerLock());
+    document.addEventListener('pointerlockchange', () => {
+      this._lastMouseX = null; this._lastMouseY = null; // lock badle to jump nahi
     });
 
     // Mouse Buttons (desktop only — on touch the Fire/ADS buttons set these
@@ -1009,6 +1031,10 @@ class OutbreakGame {
     // never fire the gun).
     window.addEventListener('mousedown', (e) => {
       if (this.isPaused || this.isTouch) return;
+      // v4.11: fire/aim dabate hi lock — HUD par click bhi kaam kare.
+      if (!(e.target && e.target.closest && e.target.closest('button, .modal-backdrop, #menu-screen, #settings-modal'))) {
+        this._requestPointerLock();
+      }
       if (e.button === 0) { this.input.mouseLeftHeld = true; this.input.fireQueued = true; if (this.player) this.player.fireTimer = 0; }
       if (e.button === 2) {
         // Hold Right-Click to Aim (Combat Strafe Mode / ADS)
@@ -1516,9 +1542,7 @@ class OutbreakGame {
     // If switching to 3rd or 1st person, initialize yaw to player's current facing direction
     if (mode !== 'TOP_DOWN') {
       this._snapCameraLook(this.player.mesh.rotation.y, 0.05);
-      if (!this.isTouch && this.container.requestPointerLock) {
-        this.container.requestPointerLock();
-      }
+      this._requestPointerLock();
     } else {
       if (document.exitPointerLock) {
         document.exitPointerLock();
