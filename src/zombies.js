@@ -61,7 +61,7 @@ const _loadFailedUrls = new Set();
 // badle, SIRF ye number badhao, browser purani save file chhod ke nayi
 // download kar lega. Code version (?v=3.92 index.html me) alag hai;
 // use badalne se assets dobara download nahi hote.
-const _ASSET_V = '5'; // v4.13 menu/loading Bells music
+const _ASSET_V = '6'; // v4.14 menu music preview-point (25.0s) se start
 function _assetUrl(url) {
   if (typeof url !== 'string' || url.indexOf('assets/') === -1) return url;
   if (/[?&]v=/.test(url)) return url;

@@ -375,17 +375,19 @@ class SoundEngine {
   startAmbient() { /* removed in v3.43 */ }
 
   // ================================================================
-  // v4.13 — MENU / LOADING MUSIC: "Bells Below the Stone" (casper.tw,
+  // v4.14 — MENU / LOADING MUSIC: "Bells Below the Stone" (casper.tw,
   // Zakariya ear-pick 2026-12-23). Purani synthesized theme hata di.
-  // Poora track SHURU se chalta hai (beech se trim nahi, Zakariya
-  // correction); sirf aakhri khaamosh tail kata hai. 148.5s, 64kbps,
-  // ~1.19 MB (asal 151s / 3.6 MB se size kam). Khatm hone par loop
-  // 6s wale hisse par wapas jata hai taaki intro dobara na baje aur
-  // fade-out ke baad khaali gap na aaye. Menu par pehle tap se
-  // bajti hai, loading screen par bhi chalti rehti hai, match shuru
-  // hone par fade-out (beginMatch -> stopMenuMusic). Autoplay policy:
-  // pehle user gesture se pehle awaaz nahi baj sakti, isliye unlock
-  // path startMenuMusic bulata hai.
+  // v4.13 galti: track ekdum 0s se baj raha tha. Zakariya ne jo
+  // preview suna tha wo asal track ke 25.0s wale hisse se shuru hota
+  // tha (waveform correlation se exact verify: preview = full track
+  // 25.0s-70.0s). Isliye game file ab 25.0s se hi shuru hoti hai —
+  // wahi opening jo preview me suni thi. 123.5s, 64kbps, ~0.99 MB
+  // (asal 151s / 3.6 MB se size kam). Khatm hone par fade-out tail
+  // ke baad loop wapas usi 25.0s wale opening par jata hai. Menu par
+  // pehle tap se bajti hai, loading screen par bhi chalti rehti hai,
+  // match shuru hone par fade-out (beginMatch -> stopMenuMusic).
+  // Autoplay policy: pehle user gesture se pehle awaaz nahi baj
+  // sakti, isliye unlock path startMenuMusic bulata hai.
   // ================================================================
   startMenuMusic() {
     this._menuMusicWant = true;
@@ -398,16 +400,20 @@ class SoundEngine {
     const ctx = this.ctx;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(this.enabled ? 0.30 : 0, ctx.currentTime + 2.5);
+    // Chhota 0.4s ramp: preview wali opening (asal track 25.0s) turant
+    // sunai de, 2.5s fade me dab na jaye; click par click-noise bhi na ho.
+    gain.gain.linearRampToValueAtTime(this.enabled ? 0.30 : 0, ctx.currentTime + 0.4);
     gain.connect(this.masterGain);
     const src = ctx.createBufferSource();
     src.buffer = this._menuMusicBuffer;
     src.loop = true;
-    src.loopStart = 6;
-    src.loopEnd = Math.max(7, this._menuMusicBuffer.duration - 2);
+    // File khud asal track ke 25.0s se shuru hoti hai, isliye loop bhi
+    // file ke 0s (= preview opening) par wapas jata hai.
+    src.loopStart = 0;
+    src.loopEnd = this._menuMusicBuffer.duration;
     src.connect(gain);
     src.start();
-    const m = { gain, src, timer: null, fadeDoneAt: ctx.currentTime + 2.5 };
+    const m = { gain, src, timer: null, fadeDoneAt: ctx.currentTime + 0.4 };
     this._menuMusic = m;
     // Settings mute live respect karo (enabled seedha assign hota hai).
     m.timer = setInterval(() => {

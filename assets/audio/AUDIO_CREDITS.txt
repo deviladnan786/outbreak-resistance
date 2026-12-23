@@ -70,7 +70,7 @@ silence trim + loudness match, no pitch change, no echo.
   (boss ko aag lage tab)
 
 
-v4.13 — menu/loading music (Zakariya ear-pick):
+v4.13/v4.14 — menu/loading music (Zakariya ear-pick):
 - music_menu.mp3 — "Bells Below the Stone" (bgm-000190), casper.tw
   (https://www.casper.tw/free-music/license/). Licence: free,
   commercial projects incl. games/apps/ads (CrazyGames + Play Store),
@@ -78,8 +78,10 @@ v4.13 — menu/loading music (Zakariya ear-pick):
   Content ID registration, no resale/redistribution as music pack,
   no AI training. Source disclosure: music made with generation
   tools (AI-assisted), may contain inaudible AI watermark.
-  Edited: full track from the start (no mid-track trim), only the
-  silent tail cut; 148.5s, 64kbps, ~1.19 MB (original 151s /
-  ~3.6 MB). Loops back to the 6s mark. Plays on menu + loading,
+  Edited (v4.14): starts at 25.0s of the original track — the exact
+  point the preview Zakariya picked started from (verified by
+  waveform correlation) — to 148.5s; 123.5s, 64kbps, ~0.99 MB
+  (original 151s / ~3.6 MB). Loops back to that same opening.
+  Plays on menu + loading,
   fades out at
   match start. Replaced the old synthesized menu theme.
