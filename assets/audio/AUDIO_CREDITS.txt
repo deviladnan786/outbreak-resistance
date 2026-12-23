@@ -68,3 +68,18 @@ silence trim + loudness match, no pitch change, no echo.
 - zombie_boss_burning_scream5.mp3 — "Zombie Pain 4.wav" by tonsil5
   https://freesound.org/people/tonsil5/sounds/555421/ — CC0
   (boss ko aag lage tab)
+
+
+v4.13 — menu/loading music (Zakariya ear-pick):
+- music_menu.mp3 — "Bells Below the Stone" (bgm-000190), casper.tw
+  (https://www.casper.tw/free-music/license/). Licence: free,
+  commercial projects incl. games/apps/ads (CrazyGames + Play Store),
+  edit/loop/remix allowed, credit appreciated not required; no
+  Content ID registration, no resale/redistribution as music pack,
+  no AI training. Source disclosure: music made with generation
+  tools (AI-assisted), may contain inaudible AI watermark.
+  Edited: full track from the start (no mid-track trim), only the
+  silent tail cut; 148.5s, 64kbps, ~1.19 MB (original 151s /
+  ~3.6 MB). Loops back to the 6s mark. Plays on menu + loading,
+  fades out at
+  match start. Replaced the old synthesized menu theme.

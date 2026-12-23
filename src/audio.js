@@ -51,8 +51,11 @@ class SoundEngine {
       girl: { idle: ['girlIdle1', 'girlIdle2'], attack: ['girlAttack'], death: ['girlDeath'] }
     };
     this._voiceIdx = {}; // anti-repeat rotation per set+state
-    // v3.22 — home-screen theme music (synthesized, no audio file).
+    // v4.13 — menu/loading music: Bells Below the Stone (Zakariya pick).
     this._menuMusic = null;
+    this._menuMusicRaw = null;
+    this._menuMusicBuffer = null;
+    this._menuMusicWant = false;
     this._music = null;
     this._musicBuffers = {};
     this._musicRaw = {}; // name -> Promise<ArrayBuffer> (fetched pre-gesture)
@@ -102,11 +105,12 @@ class SoundEngine {
     // started on some phones). touchstart/touchend included: iOS Safari
     // pointerdown alone is unreliable for audio unlock.
     const unlock = () => {
-      if (!this.ctx) {
-        this.ensureContext();
-        if (!window.game || !window.game._matchStarted) this.startMenuMusic();
-        else this.stopMenuMusic(0.2);
-      }
+      if (!this.ctx) this.ensureContext();
+      // v4.13: menu preload ensureContext pehle hi bana deta hai, isliye
+      // sirf naye ctx par start karne se pehle tap par Bells nahi bajti
+      // thi. Har unlock gesture par menu/loading music pakki karo.
+      if (!window.game || !window.game._matchStarted) this.startMenuMusic();
+      else this.stopMenuMusic(0.2);
       if (!this.ctx) return;
       const kick = () => {
         if (this.ctx.state !== 'running') return;
@@ -235,13 +239,19 @@ class SoundEngine {
   preloadMusic() {
     const files = { tension: 'assets/audio/music_tension.mp3', battle: 'assets/audio/music_battle.mp3', boss: 'assets/audio/music_boss.mp3' };
     this._musicFiles = files;
+    const attempt = (url, prio = 3) => window.__queuedFetch
+      ? window.__queuedFetch(url, prio)
+      : fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+    // v4.13: menu/loading Bells SABSE pehle queue me (priority 0),
+    // warna cap-3 queue me game music + essential models ke peeche
+    // atki rehti thi aur menu par awaaz hi nahi aati thi.
+    if (!this._menuMusicRaw) {
+      this._menuMusicRaw = attempt('assets/audio/music_menu.mp3', 0);
+      this._menuMusicRaw.catch(() => {});
+    }
     for (const [name, url] of Object.entries(files)) {
       if (this._musicRaw[name]) continue;
-      // v3.65: shared queue (retry/backoff queue ke andar hai)
-      const attempt = () => window.__queuedFetch
-        ? window.__queuedFetch(url, 3)
-        : fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
-      this._musicRaw[name] = attempt();
+      this._musicRaw[name] = attempt(url);
       this._musicRaw[name].catch(() => {}); // decoded later; avoid unhandled rejection
     }
   }
@@ -253,6 +263,15 @@ class SoundEngine {
         .then(buf => this.ctx.decodeAudioData(buf.slice(0)))
         .then(audioBuf => { this._musicBuffers[name] = audioBuf; })
         .catch(() => {});
+    }
+    if (!this._menuMusicBuffer && this._menuMusicRaw) {
+      this._menuMusicRaw
+        .then(buf => this.ctx.decodeAudioData(buf.slice(0)))
+        .then(audioBuf => {
+          this._menuMusicBuffer = audioBuf;
+          if (this._menuMusicWant) this.startMenuMusic();
+        })
+        .catch(() => { this._menuMusicRaw = null; });
     }
   }
   // v3.53 — THE fade-in, used by EVERY music start path (first unlock,
@@ -356,148 +375,70 @@ class SoundEngine {
   startAmbient() { /* removed in v3.43 */ }
 
   // ================================================================
-  // v3.22 — HOME SCREEN THEME MUSIC (fully synthesized, no audio file,
-  // no licensing risk). Mood: zombie-apocalypse — dark, atmospheric,
-  // tense but beautiful. Slow minor-key pad chords (Am – F – Dm – E,
-  // 4s each), a sparse haunting A-minor-pentatonic melody through a
-  // feedback delay, and a low sub pulse. A 16s loop driven by a
-  // lookahead scheduler, so it loops seamlessly. Quiet (tasteful).
-  // Starts on first user interaction (autoplay policy); fades out when
-  // the match starts (stopMenuMusic) and the ambient drone takes over.
+  // v4.13 — MENU / LOADING MUSIC: "Bells Below the Stone" (casper.tw,
+  // Zakariya ear-pick 2026-12-23). Purani synthesized theme hata di.
+  // Poora track SHURU se chalta hai (beech se trim nahi, Zakariya
+  // correction); sirf aakhri khaamosh tail kata hai. 148.5s, 64kbps,
+  // ~1.19 MB (asal 151s / 3.6 MB se size kam). Khatm hone par loop
+  // 6s wale hisse par wapas jata hai taaki intro dobara na baje aur
+  // fade-out ke baad khaali gap na aaye. Menu par pehle tap se
+  // bajti hai, loading screen par bhi chalti rehti hai, match shuru
+  // hone par fade-out (beginMatch -> stopMenuMusic). Autoplay policy:
+  // pehle user gesture se pehle awaaz nahi baj sakti, isliye unlock
+  // path startMenuMusic bulata hai.
   // ================================================================
   startMenuMusic() {
+    this._menuMusicWant = true;
     if (!this.ctx || this._menuMusic || !this._menuMusicEnabled) return;
-    const ctx = this.ctx;
-    const musicGain = ctx.createGain();
-    musicGain.gain.setValueAtTime(0, ctx.currentTime);
-    musicGain.gain.linearRampToValueAtTime(this.enabled ? 0.12 : 0, ctx.currentTime + 2.5); // v3.53 fade-in, no sudden start
-    musicGain.connect(this.masterGain);
-    // Feedback delay for the melody — space and haunt.
-    const delay = ctx.createDelay(1.0);
-    delay.delayTime.setValueAtTime(0.42, ctx.currentTime);
-    const fb = ctx.createGain();
-    fb.gain.setValueAtTime(0.35, ctx.currentTime);
-    const wet = ctx.createGain();
-    wet.gain.setValueAtTime(0.5, ctx.currentTime);
-    delay.connect(fb); fb.connect(delay);
-    delay.connect(wet); wet.connect(musicGain);
-    this._menuMusic = {
-      gain: musicGain, delay, fb, wet,
-      timer: null, step: 0, nextTime: ctx.currentTime + 0.1, padNodes: [], fadeDoneAt: ctx.currentTime + 2.5
-    };
-    this._menuMusic.timer = setInterval(() => this._menuMusicTick(), 200);
-    console.log('[Audio] Menu theme started.');
-  }
-
-  _menuMusicTick() {
-    const m = this._menuMusic;
-    if (!m || !this.ctx) return;
-    const ctx = this.ctx;
-    // Respect the mute toggle live (the settings checkbox assigns
-    // soundEngine.enabled directly).
-    if (!m.fadeDoneAt || ctx.currentTime >= m.fadeDoneAt) m.gain.gain.setTargetAtTime(this.enabled ? 0.12 : 0, ctx.currentTime, 0.1); // v3.53: don't override fade-in
-    // If the tab was throttled, skip missed steps instead of bursting.
-    if (m.nextTime < ctx.currentTime - 0.1) m.nextTime = ctx.currentTime + 0.1;
-    // Schedule ahead so the loop never gaps.
-    while (m.nextTime < ctx.currentTime + 0.6) {
-      this._menuMusicScheduleStep(m.step, m.nextTime);
-      m.step = (m.step + 1) % 32;
-      m.nextTime += 0.5;
+    if (!this._menuMusicBuffer) {
+      this.preloadMusic();
+      this._decodeMusic(); // buffer aate hi _menuMusicWant se start hoga
+      return;
     }
-  }
-
-  _menuMusicScheduleStep(step, t) {
-    const m = this._menuMusic;
-    if (!m) return;
     const ctx = this.ctx;
-    // Chord progression: Am – F – Dm – E, one chord per 8 steps (4s).
-    const CHORDS = [
-      [110.00, 130.81, 164.81], // Am
-      [87.31, 110.00, 130.81],  // F
-      [73.42, 87.31, 110.00],   // Dm
-      [82.41, 103.83, 123.47]   // E (harmonic-minor tension)
-    ];
-    if (step % 8 === 0) {
-      // Release the previous chord's nodes (their 4.6s life is nearly
-      // over; the new chord's attack masks the cut) — keeps the node
-      // list bounded on a long menu session.
-      for (const n of m.padNodes) { try { if (n.disconnect) n.disconnect(); } catch (_) { /* noop */ } }
-      m.padNodes = [];
-      const chord = CHORDS[(step / 8) | 0];
-      const filt = ctx.createBiquadFilter();
-      filt.type = 'lowpass';
-      filt.frequency.setValueAtTime(750, t);
-      filt.connect(m.gain);
-      m.padNodes.push(filt);
-      for (let i = 0; i < chord.length; i++) {
-        const osc = ctx.createOscillator();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(chord[i], t);
-        osc.detune.setValueAtTime(i % 2 === 0 ? -4 : 4, t);
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(0.14, t + 1.5);
-        g.gain.setValueAtTime(0.14, t + 2.5);
-        g.gain.linearRampToValueAtTime(0, t + 4.5);
-        osc.connect(g); g.connect(filt);
-        osc.start(t); osc.stop(t + 4.6);
-        m.padNodes.push(osc, g);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(this.enabled ? 0.30 : 0, ctx.currentTime + 2.5);
+    gain.connect(this.masterGain);
+    const src = ctx.createBufferSource();
+    src.buffer = this._menuMusicBuffer;
+    src.loop = true;
+    src.loopStart = 6;
+    src.loopEnd = Math.max(7, this._menuMusicBuffer.duration - 2);
+    src.connect(gain);
+    src.start();
+    const m = { gain, src, timer: null, fadeDoneAt: ctx.currentTime + 2.5 };
+    this._menuMusic = m;
+    // Settings mute live respect karo (enabled seedha assign hota hai).
+    m.timer = setInterval(() => {
+      if (this._menuMusic !== m || !this.ctx) return;
+      if (ctx.currentTime >= m.fadeDoneAt) {
+        gain.gain.setTargetAtTime(this.enabled ? 0.30 : 0, ctx.currentTime, 0.1);
       }
-    }
-    // Sparse haunting melody (A minor pentatonic) — one note per phrase.
-    const MELODY = [0, 0, 659.25, 0, 0, 0, 523.25, 0, 0, 0, 440.00, 0, 0, 0, 392.00, 0, 0, 0, 659.25, 0, 0, 0, 587.33, 0, 0, 0, 523.25, 0, 0, 0, 440.00, 0];
-    const note = MELODY[step];
-    if (note) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(note, t);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(0.22, t + 0.05);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
-      osc.connect(g); g.connect(m.gain); g.connect(m.delay);
-      osc.start(t); osc.stop(t + 1.5);
-    }
-    // Low sub pulse every 4s (offset by half a bar from the chord).
-    if (step % 8 === 4) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(55, t);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(0.3, t + 0.08);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
-      osc.connect(g); g.connect(m.gain);
-      osc.start(t); osc.stop(t + 1.0);
-    }
+    }, 250);
+    console.log('[Audio] Menu music (Bells) started.');
   }
 
-  // Fade the theme out (match start) and tear the scheduler down.
+  // Fade out (match start / toggle off) and stop the loop source.
   stopMenuMusic(fadeSec = 1.5) {
+    this._menuMusicWant = false;
     const m = this._menuMusic;
     if (!m) return;
     this._menuMusic = null;
-    // v3.53: stray copy-paste removed — this used to null _music and
-    // _musicBuffers, wiping preloaded music if called after
-    // startGameMusic (unlock path) and forcing a late re-fetch.
     if (m.timer) clearInterval(m.timer);
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
+    m.gain.gain.cancelScheduledValues(t);
     m.gain.gain.setTargetAtTime(0, t, Math.max(0.1, fadeSec / 3));
-    const nodes = m.padNodes.slice();
-    const delay = m.delay;
-    const gain = m.gain;
+    const src = m.src, gain = m.gain;
     setTimeout(() => {
-      try {
-        for (const n of nodes) { try { if (n.stop) n.stop(); } catch (_) { /* already stopped */ } if (n.disconnect) n.disconnect(); }
-        if (delay) delay.disconnect();
-        if (gain) gain.disconnect();
-      } catch (_) { /* teardown best-effort */ }
+      try { src.stop(); } catch (_) { /* already stopped */ }
+      try { src.disconnect(); gain.disconnect(); } catch (_) {}
     }, fadeSec * 1000 + 300);
   }
 
-  // Menu-music mute toggle (Settings). Off stops the theme; on restarts
-  // it if the menu is still showing.
+  // Menu-music mute toggle (Settings). Off stops it; on restarts it
+  // if the menu/loading is still showing.
   setMenuMusicEnabled(on) {
     this._menuMusicEnabled = !!on;
     if (!on) {
